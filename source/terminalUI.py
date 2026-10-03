@@ -136,6 +136,7 @@ class TUI():
                  -norm    normal vector glyphs
                  -T       temperature calculation using openFOAM
                  -elmer   runs an Elmer FEM simulation
+                 -thermalSurrogate  fast exact thermal engine (PFCsurrogate), uses elmerFile
                  -Btrace  Bfield tracing from a trace csv file
 
           for multiple outputs, separate options with : (ie hfOpt:psi:T).  Note
@@ -334,6 +335,11 @@ class TUI():
         if 'elmer' in runList:
             self.loadElmer()
             self.ENG.runElmerFEM()
+
+        if 'thermalSurrogate' in runList:
+            if 'elmer' not in runList:
+                self.loadElmer()
+            self.ENG.runThermalSurrogate()
 
         print("HEAT run completed...")
         log.info("HEAT run completed...")
@@ -534,6 +540,7 @@ class TUI():
 #         -norm    normal vector glyphs
 #         -T       temperature calculation using openFOAM
 #         -elmer   runs an Elmer FEM simulation
+#         -thermalSurrogate  fast exact thermal engine (PFCsurrogate), uses elmerFile
 #
 #       for multiple outputs, separate options with : (ie hfOpt:psi:T).  Note
 #       that HEAT will use the first options list provided for each tag.

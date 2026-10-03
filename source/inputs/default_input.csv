@@ -98,6 +98,17 @@ meshFEMmaxRes, 1.0
 elmerDir, /root/terminal/sparc/elmer/
 elmerFile, elmerFile.csv
 elmerHEATlib, HEATLibrary.so
+#==============================================================
+#        Thermal surrogate (PFCsurrogate) Variables
+#        runList option: thermalSurrogate (reuses elmerDir/elmerFile)
+#==============================================================
+surrogatePath, /root/source/PFCsurrogate
+surrogateDt, 0.01
+surrogateT0, 293.15
+surrogateEngine, auto
+surrogateTstart, None
+surrogateTend, None
+surrogateHoldLast, False
 #=============================================================
 #                3D Plasma Variables
 #=============================================================
