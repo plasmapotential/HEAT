@@ -333,13 +333,19 @@ class TUI():
                 log.info("Please turn on csv output file switch and re-run")
 
         if 'elmer' in runList:
+            tE = time.time()
             self.loadElmer()
             self.ENG.runElmerFEM()
+            print("TIMING elmer: {:f} s".format(time.time() - tE))
+            log.info("TIMING elmer: {:f} s".format(time.time() - tE))
 
         if 'thermalSurrogate' in runList:
+            tS = time.time()
             if 'elmer' not in runList:
                 self.loadElmer()
             self.ENG.runThermalSurrogate()
+            print("TIMING thermalSurrogate: {:f} s".format(time.time() - tS))
+            log.info("TIMING thermalSurrogate: {:f} s".format(time.time() - tS))
 
         print("HEAT run completed...")
         log.info("HEAT run completed...")
