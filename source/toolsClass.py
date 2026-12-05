@@ -74,7 +74,7 @@ class tools:
         self.vars2None(obj)
         if infile == None:
             print("You must provide an input file!")
-            sys.exit()
+            raise ValueError("You must provide an input file!")
         else:
             self.read_input_file(obj,infile)
 
@@ -105,7 +105,7 @@ class tools:
         """
         if infile == None:
             print("No input file.  Please provide input file")
-            sys.exit()
+            raise ValueError("No input file.  Please provide input file")
 
         data = pd.read_csv(infile, sep=',', comment='#', names=['Var','Val'], skipinitialspace=True,
                            keep_default_na=False, na_values=['NaN'])

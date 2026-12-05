@@ -226,7 +226,7 @@ def write_multiple_gfiles(machine, shot, tree='efit01', tmin=None, tmax=None,
             try: shutil.rmtree(dirName)
             except OSError as e:
                 print ("Error: %s - %s." % (e.filename, e.strerror))
-                sys.exit()
+                raise RuntimeError("Could not clobber directory %s: %s" % (e.filename, e.strerror)) from e
 
                 os.mkdir(dirName)
                 print("Directory " , dirName ,  " Created ")
@@ -289,7 +289,7 @@ def loadgfile(machine,gfile,rootDir=None,clobberwait=True):
             try: shutil.rmtree(newPath)
             except OSError as e:
                 print ("Error: %s - %s." % (e.filename, e.strerror))
-                sys.exit()
+                raise RuntimeError("Could not clobber directory %s: %s" % (e.filename, e.strerror)) from e
 
                 os.mkdir(newPath)
 

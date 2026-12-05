@@ -62,7 +62,7 @@ def makePlotlyEQDiv(shot, time, MachFlag, ep, height=None, gfile=None,
         print('Note:  no EP object')
         if gfile is None:
             print("Error generating EQ plot: no EQ object or gfile")
-            sys.exit()
+            raise ValueError("Error generating EQ plot: no EQ object or gfile")
         else:
             ep = EP.equilParams(gfile)
 
@@ -300,7 +300,7 @@ def writePlotlyEQ(shot, time, outFile, MachFlag, ep=None, gfile=None, logFile=Fa
     if ep is None:
         if gfile is None:
             print("Error generating EQ plot: no EQ object or gfile")
-            sys.exit()
+            raise ValueError("Error generating EQ plot: no EQ object or gfile")
         else:
             ep = EP.equilParams(gfile)
 

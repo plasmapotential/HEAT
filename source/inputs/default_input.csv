@@ -6,6 +6,7 @@
 vtpMeshOut, True
 vtpPCOut, True
 csvOut, True
+clearOldTimesteps, False
 #=============================================================
 #                CAD Variables
 #=============================================================

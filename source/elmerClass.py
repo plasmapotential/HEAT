@@ -150,7 +150,7 @@ class FEM:
         if self.elmerFile is None:
             print("No elmerFile!  Cannot run Elmer without an elmerFile")
             log.info("No elmerFile!  Cannot run Elmer without an elmerFile")
-            sys.exit()
+            raise ValueError("No elmerFile!  Cannot run Elmer without an elmerFile")
 
         print("Reading elmerFile: " + self.elmerDir + self.elmerFile)
         log.info("Reading elmerFile: " + self.elmerDir + self.elmerFile)

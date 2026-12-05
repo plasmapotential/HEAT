@@ -136,7 +136,7 @@ class filament:
         except:
             print("\n\nError setting up filament time.  Check your filament file\n\n")
             log.info("\n\nError setting up filament time.  Check your filament file\n\n")
-            sys.exit()
+            raise RuntimeError("Error setting up filament time.  Check your filament file")
         return
 
     def allowed_class_vars(self):
@@ -265,7 +265,7 @@ class filament:
         except:
             print("\n\nCould not initialize filament.  Check your filament input file!")
             log.info("\n\nCould not initialize filament.  Check your filament input file!")
-            sys.exit()
+            raise RuntimeError("Could not initialize filament.  Check your filament input file!")
 
         return
 

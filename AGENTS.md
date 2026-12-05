@@ -69,6 +69,19 @@ python3 tests/integrationTests/verify_nstxu_hf_rad_goldens.py \
 pytest tests/integrationTests/test_nstxu_hf_rad_goldens.py -v
 ```
 
+**Run contract check** (missing input must give a non-zero exit and a failed `results.json`):
+```bash
+python3 tests/integrationTests/test_run_contract.py --docker-image plasmapotential/heat:<tag>
+```
+
+Every batch-mode tag writes `results.json` in its output directory
+(`<dataPath>/<MachFlag>_<shot>_<tag>/`), also when the run fails: status, error,
+inputs, timesteps and per-PFC peak heat flux, powers, peak temperature (openFOAM) and
+output files. An uncaught exception exits HEAT with code 1 (`launchHEAT.py`); library
+code raises instead of calling `sys.exit()`. `clearOldTimesteps, True` in the input file
+deletes timestep directories of the tag that are not part of the current run (off by
+default).
+
 CI runs all of the above automatically on push/PR to `main` (`.github/workflows/integration-tests.yml`).
 
 **Updating goldens** when physics intentionally change: re-run the rad verifier, copy the printed "Parsed metrics" into `tests/integrationTests/nstxuTestCase/nstxu_hf_rad_goldens.json`.

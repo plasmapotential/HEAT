@@ -290,6 +290,11 @@ ENV PATH $PATH:/root/builds/swak4foam/bin
 ENV PATH $PATH:/root/builds/M3DC1/bin
 ENV PYTHONPATH $PYTHONPATH:/usr/lib/freecad-python3/lib
 
+# HEAT version recorded in each run's results.json (terminalUI.heatVersion).
+# Set to the image tag at build time: --build-arg HEAT_VERSION=v4.3.4 (defaults to HEAT_REF).
+ARG HEAT_VERSION=
+ENV HEAT_VERSION=${HEAT_VERSION:-${HEAT_REF}}
+
 # expose port
 EXPOSE 8050
 

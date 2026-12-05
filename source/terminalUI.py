@@ -52,6 +52,26 @@ print("GID: {:d}".format(GID))
 #Import HEAT engine class
 import engineClass
 
+
+def heatVersion():
+    """
+    HEAT version for the run manifest: the HEAT_VERSION environment variable if set,
+    otherwise `git describe` of the HEAT source tree, otherwise 'unknown'
+    """
+    v = os.environ.get('HEAT_VERSION')
+    if v:
+        return v
+    try:
+        import subprocess
+        r = subprocess.run(['git', 'describe', '--tags', '--always', '--dirty'],
+                           cwd=os.path.dirname(os.path.abspath(__file__)),
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except Exception:
+        pass
+    return 'unknown'
+
 class TUI():
     def __init__(self):
         """
@@ -173,6 +193,7 @@ class TUI():
         log.info("Reading batch file")
 
         self.caseDir= os.path.dirname(batchFile)
+        self.batchFile = batchFile
 
         #read batch file
         data = pd.read_csv(batchFile, sep=',', comment='#', skipinitialspace=True)
@@ -185,7 +206,7 @@ class TUI():
                 print("You provided "+mach+", which is not in the machineList.")
                 print("Machines must be one of the following: ")
                 print(self.machineList)
-                sys.exit()
+                raise ValueError("MachFlag {} is not one of {}".format(mach, self.machineList))
 
         machData = []
         machTags = []
@@ -224,89 +245,290 @@ class TUI():
                 log.info("-"*70)
 
                 tagData = data[data["Tag"]==tag]
-                N_thisTag = len(tagData)
-                print("# Timesteps for this machine + tag combo: {:d}".format(N_thisTag))
-
-                #get file paths associated with this tag from batchFile
+                manifest = self.newManifest(mach, tag, tagData)
+                self.shotPath = None
                 try:
-
-                    shots = tagData['Shot'].to_numpy() #only 1 shot per tag allowed
-                    timesteps = tagData['TimeStep'].to_numpy()
-
-                    #this conditional allows for various EQ formats
-                    if 'GEQDSK' in tagData.keys():
-                        eqFileNames = tagData['GEQDSK'].to_numpy()
-                    else:
-                        eqFileNames = tagData['EQ'].to_numpy()
-                    
-                    eqFilePaths = machInDir + eqFileNames
-
-                    #if user is bringing their own meshes then the CAD file can be set to None
-                    #NEED TO FIX THIS SO THAT THERE CAN BE NONE AND strings in same batchFile
-                    if True in pd.isna(tagData['CAD'].to_numpy()):
-                        print("No CAD file provided, assuming you are providing STLs")
-                        log.info("No CAD file provided, assuming you are providing STLs")
-                        CADfiles = tagData['CAD'].to_numpy()
-                    #normal cases, user supplies CAD file of some kind
-                    else:
-                        CADfiles = machInDir + tagData['CAD'].to_numpy()
-                    
-                    #CADfiles = machInDir + tagData['CAD'].to_numpy()
-                    PFCfiles = machInDir + tagData['PFC'].to_numpy()
-                    inputFiles = machInDir + tagData['Input'].to_numpy()
-                    runList = [x.strip().split(":") for x in tagData['Output'].to_numpy()]
-                    runList = np.unique([x for y in runList for x in y])
+                    self.runTag(mach, tag, tagData, machInDir, manifest)
+                    manifest['status'] = 'success'
                 except Exception as e:
-                    print("\n\nSomething is wrong with your batchFile!  Error Trace:\n")
-                    print(e)
-                    sys.exit()
-
-                #refresh all subclasses
-                self.ENG.refreshSubclasses()
-
-                #read input file 0
-                inputData = self.ENG.loadInputs(inFile=inputFiles[0])
-
-                #build the HEAT tree for this tag
-                self.prepareDirectories(mach,tag)
-
-                #load filament data 
-                self.loadFilaments(runList, machInDir)
-
-                #build timesteps
-                self.loadTimeSteps(timesteps, shots[0], tag, self.ENG.FIL.tsFil)
-
-                #read GEQDSK and load into MHD object
-                self.loadMHD(machInDir, eqFileNames, timesteps)
-
-                #if we are only running a Bfield trace, no need to load CAD
-                if 'Btrace' in runList and len(runList) == 1:
-                    pass
-                else:
-                    #read CAD and initialize CAD objects
-                    #note: current version of HEAT only supports single CAD file
-                    #per tag
-                    self.loadCAD(CADfiles[0], machInDir)
-
-                    #read PFC file and initialize PFC objects
-                    #note: current version of HEAT only supports single CAD file
-                    #per tag
-                    self.loadPFCs(PFCfiles[0])
-
-                #note that we load HF settings (optical, gyro, rad) dynamically
-                #from input file in the self.ENG.runHEAT loop
-
-                #set up output file stream
-                self.ENG.getIOInputs()
-
-                #run HEAT
-                #note: current version of HEAT only supports single runList
-                #per tag
-                self.runHEAT(inputFiles, runList)
+                    import traceback
+                    manifest['status'] = 'failed'
+                    manifest['error'] = "{}: {}".format(type(e).__name__, e)
+                    manifest['traceback'] = traceback.format_exc()
+                    raise
+                finally:
+                    self.finishTag(mach, tag, tagData, manifest)
 
                 print("Completed all HEAT runs\n")
                 log.info("Completed all HEAT runs\n")
 
+        return
+
+    def runTag(self, mach, tag, tagData, machInDir, manifest):
+        """
+        runs one tag (one HEAT simulation) of the batchFile
+        """
+        N_thisTag = len(tagData)
+        print("# Timesteps for this machine + tag combo: {:d}".format(N_thisTag))
+
+        #get file paths associated with this tag from batchFile
+        try:
+
+            shots = tagData['Shot'].to_numpy() #only 1 shot per tag allowed
+            timesteps = tagData['TimeStep'].to_numpy()
+
+            #this conditional allows for various EQ formats
+            if 'GEQDSK' in tagData.keys():
+                eqFileNames = tagData['GEQDSK'].to_numpy()
+            else:
+                eqFileNames = tagData['EQ'].to_numpy()
+            
+            eqFilePaths = machInDir + eqFileNames
+
+            #if user is bringing their own meshes then the CAD file can be set to None
+            #NEED TO FIX THIS SO THAT THERE CAN BE NONE AND strings in same batchFile
+            if True in pd.isna(tagData['CAD'].to_numpy()):
+                print("No CAD file provided, assuming you are providing STLs")
+                log.info("No CAD file provided, assuming you are providing STLs")
+                CADfiles = tagData['CAD'].to_numpy()
+            #normal cases, user supplies CAD file of some kind
+            else:
+                CADfiles = machInDir + tagData['CAD'].to_numpy()
+            
+            #CADfiles = machInDir + tagData['CAD'].to_numpy()
+            PFCfiles = machInDir + tagData['PFC'].to_numpy()
+            inputFiles = machInDir + tagData['Input'].to_numpy()
+            runList = [x.strip().split(":") for x in tagData['Output'].to_numpy()]
+            runList = np.unique([x for y in runList for x in y])
+        except Exception as e:
+            print("\n\nSomething is wrong with your batchFile!  Error Trace:\n")
+            print(e)
+            raise ValueError("Something is wrong with your batchFile: {}".format(e)) from e
+
+        manifest['inputs'] = {
+            'batchFile': self.batchFile,
+            'eqFiles': [str(x) for x in eqFilePaths],
+            'cadFile': None if pd.isna(CADfiles[0]) else str(CADfiles[0]),
+            'pfcFile': str(PFCfiles[0]),
+            'inputFiles': [str(x) for x in inputFiles],
+            'runList': [str(x) for x in runList],
+        }
+
+        #refresh all subclasses
+        self.ENG.refreshSubclasses()
+
+        #read input file 0
+        inputData = self.ENG.loadInputs(inFile=inputFiles[0])
+
+        #build the HEAT tree for this tag
+        self.prepareDirectories(mach,tag)
+        manifest['outputDir'] = self.shotPath
+
+        #load filament data 
+        self.loadFilaments(runList, machInDir)
+
+        #build timesteps
+        self.loadTimeSteps(timesteps, shots[0], tag, self.ENG.FIL.tsFil)
+        manifest['timesteps'] = [float(t) for t in self.ENG.timesteps]
+
+        #read GEQDSK and load into MHD object
+        self.loadMHD(machInDir, eqFileNames, timesteps)
+
+        #if we are only running a Bfield trace, no need to load CAD
+        if 'Btrace' in runList and len(runList) == 1:
+            pass
+        else:
+            #read CAD and initialize CAD objects
+            #note: current version of HEAT only supports single CAD file
+            #per tag
+            self.loadCAD(CADfiles[0], machInDir)
+
+            #read PFC file and initialize PFC objects
+            #note: current version of HEAT only supports single CAD file
+            #per tag
+            self.loadPFCs(PFCfiles[0])
+
+        #note that we load HF settings (optical, gyro, rad) dynamically
+        #from input file in the self.ENG.runHEAT loop
+
+        #set up output file stream
+        self.ENG.getIOInputs()
+
+        #optionally delete timestep directories from earlier runs of this tag
+        if self.ENG.IO.clearOldTimesteps:
+            self.clearOldTimesteps()
+
+        #run HEAT
+        #note: current version of HEAT only supports single runList
+        #per tag
+        self.runHEAT(inputFiles, runList)
+
+        return
+
+    def newManifest(self, mach, tag, tagData):
+        """
+        starts the run manifest (results.json) for one tag
+        """
+        self.tagStartTime = time.time()
+        self.ENG.runRecord = {}
+        return {
+            'schema': 1,
+            'status': 'running',
+            'error': None,
+            'traceback': None,
+            'heatVersion': heatVersion(),
+            'machine': mach,
+            'tag': tag,
+            'shot': None,
+            'started': time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(self.tagStartTime)),
+            'finished': None,
+            'wallTime_s': None,
+            'outputDir': None,
+            'inputs': None,
+            'timesteps': [],
+            'units': {
+                'time': 's',
+                'qPeakOptical': 'MW/m^2', 'qPeakRad': 'MW/m^2',
+                'powerOptical': 'MW', 'powerTheoreticalOptical': 'MW',
+                'powerRad': 'MW', 'powerGyro': 'MW', 'powerTheoreticalGyro': 'MW',
+                'TPeak': 'K',
+            },
+            'pfcs': {},
+        }
+
+    def finishTag(self, mach, tag, tagData, manifest):
+        """
+        runs after every tag, whether it succeeded or failed.  Collects the per-PFC
+        results, writes results.json into the tag's output directory and sets the
+        ownership / permissions of the output tree.  Never raises, so that it cannot
+        hide the exception of a failed run.
+        """
+        try:
+            manifest['finished'] = time.strftime('%Y-%m-%dT%H:%M:%S%z')
+            manifest['wallTime_s'] = time.time() - self.tagStartTime
+            try:
+                manifest['shot'] = int(self.ENG.MHD.shot)
+            except Exception:
+                manifest['shot'] = None
+            manifest['pfcs'] = self.collectPFCResults()
+
+            outDir = self.shotPath
+            if outDir is None:
+                #failed before the output tree was built: use the path HEAT would use
+                try:
+                    shot = self.shotFmt.format(int(tagData['Shot'].to_numpy()[0]))
+                    outDir = os.path.join(dataPath, mach + "_" + shot + "_" + tag) + '/'
+                except Exception:
+                    outDir = os.path.join(dataPath, mach + "_" + tag) + '/'
+                os.makedirs(outDir, exist_ok=True)
+            manifest['outputDir'] = outDir
+            outFile = outDir + 'results.json'
+            import json
+            with open(outFile, 'w') as f:
+                json.dump(manifest, f, indent=2, default=str)
+            print("Wrote run manifest: " + outFile)
+            log.info("Wrote run manifest: " + outFile)
+            if self.shotPath is None:
+                tools.recursivePermissions(outDir, self.UID, self.GID, self.chmod)
+        except Exception as e:
+            print("WARNING: could not write results.json: {}".format(e))
+            log.warning("could not write results.json: {}".format(e))
+
+        #ownership / permissions of the output tree, also after a failure
+        try:
+            if self.shotPath is not None and os.path.isdir(self.shotPath):
+                tools.recursivePermissions(self.shotPath, self.UID, self.GID, self.chmod)
+        except Exception as e:
+            print("WARNING: could not set output permissions: {}".format(e))
+        return
+
+    def collectPFCResults(self):
+        """
+        per-PFC results for the run manifest: scalars recorded by the engine during
+        the run, peak temperature where a thermal stage reports one, and the output
+        files in each PFC's timestep directory
+        """
+        rec = getattr(self.ENG, 'runRecord', None) or {}
+        names = list(rec.keys())
+        engPFCs = getattr(self.ENG, 'PFCs', None)
+        for PFC in (list(engPFCs) if engPFCs is not None else []):
+            if PFC.name not in names:
+                names.append(PFC.name)
+
+        out = {}
+        for name in names:
+            entry = {'timesteps': {}, 'TPeak': self.openFOAMPeakT(name)}
+            tsNames = set(rec.get(name, {}).keys())
+            if self.shotPath is not None:
+                engTs = getattr(self.ENG, 'timesteps', None)
+                for t in (engTs if engTs is not None else []):
+                    tsNames.add(self.tsFmt.format(t))
+            for ts in sorted(tsNames, key=float):
+                d = dict(rec.get(name, {}).get(ts, {}))
+                files = []
+                if self.shotPath is not None:
+                    pfcDir = self.shotPath + ts + '/' + name + '/'
+                    if os.path.isdir(pfcDir):
+                        for root, dirs, fnames in os.walk(pfcDir):
+                            files += [os.path.join(root, x) for x in sorted(fnames)]
+                if len(d) == 0 and len(files) == 0:
+                    continue
+                d['outputFiles'] = files
+                entry['timesteps'][ts] = d
+            out[name] = entry
+        return out
+
+    def openFOAMPeakT(self, name):
+        """
+        peak temperature [K] over the openFOAM run for one PFC, read from the
+        fieldMinMax.dat that the openFOAM run writes.  None if not available.
+        """
+        if self.shotPath is None:
+            return None
+        base = self.shotPath + 'openFoam/heatFoam/' + name.replace(" ", "_") + '/postProcessing/fieldMinMax1/'
+        if not os.path.isdir(base):
+            return None
+        Tmax = None
+        try:
+            for sub in os.listdir(base):
+                f = os.path.join(base, sub, 'fieldMinMax.dat')
+                if not os.path.isfile(f):
+                    continue
+                header = None
+                with open(f) as fh:
+                    for line in fh:
+                        if line.startswith('#'):
+                            header = [x.strip() for x in line.lstrip('#').split('\t')]
+                            continue
+                        if header is None:
+                            continue
+                        cols = [x.strip() for x in line.split('\t')]
+                        row = dict(zip(header, cols))
+                        if row.get('field') == 'T' and 'max' in row:
+                            v = float(row['max'])
+                            Tmax = v if Tmax is None else max(Tmax, v)
+        except Exception:
+            return None
+        return Tmax
+
+    def clearOldTimesteps(self):
+        """
+        deletes timestep directories in this tag's output directory that are not
+        timesteps of this run (left over from an earlier run of the same tag).
+        Only called when the input variable clearOldTimesteps is True.
+        """
+        keep = set(self.tsFmt.format(t) for t in self.ENG.timesteps)
+        for d in sorted(os.listdir(self.shotPath)):
+            p = os.path.join(self.shotPath, d)
+            if not os.path.isdir(p) or d in keep:
+                continue
+            try:
+                float(d)
+            except ValueError:
+                continue
+            print("clearOldTimesteps: removing " + p)
+            log.info("clearOldTimesteps: removing " + p)
+            shutil.rmtree(p)
         return
 
     def runHEAT(self,inputFiles,runList):
