@@ -645,7 +645,7 @@ class MHD:
         phi = np.degrees(phi)
         #Save R,phi,Z into a special initial condition grid file for MAFOT
         array = np.column_stack((R,phi,Z))
-        tools.savetxt(gridfile, array, delimiter='\t',fmt='%.10f')
+        tools.savePointsTxt(gridfile, array, fmt='%.10f', delimiter='\t')
         return
 
 
