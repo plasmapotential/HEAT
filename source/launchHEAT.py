@@ -35,7 +35,7 @@ def loadEnviron():
     except:
         print("HOME env var not set.  Set before running HEAT or set 'dataPath' environment variable!")
         print("Example:  export HOME=/home/tom")
-        sys.exit()
+        raise RuntimeError("HOME env var not set")
 
     #default HEAT data output directory
     dataPath = os.getenv('heatdata', homeDir + '/HEAT/data')
@@ -201,7 +201,7 @@ def launchHEAT(args):
                 print("No batchFile.dat found in arguments!  Required for terminal mode.  Aborting.")
                 print("To save a batchFile template, run with --sB <batchPath> switch, ")
                 print("where <batchPath> is where you want the batchFile saved")
-                sys.exit()
+                raise ValueError("No batchFile given (--f) in terminal mode")
 
         tui.simulationSchedule(batchFile)
         tui.runSimulations()
@@ -243,8 +243,7 @@ def launchHEAT(args):
     return
 
 
-if __name__ == '__main__':
-
+def main():
     #parse command line arguments
     parser = argparse.ArgumentParser(description=""" HEAT...Use this command to launch HEAT.
                                                     You can run HEAT in terminal (t) or graphical (g) modes,\n
@@ -266,3 +265,19 @@ if __name__ == '__main__':
 
     #launch HEAT
     launchHEAT(args)
+
+
+if __name__ == '__main__':
+    #the one place where a failed HEAT run becomes a non-zero exit code
+    try:
+        main()
+    except Exception:
+        import traceback
+        tb = traceback.format_exc()
+        print("\nHEAT FAILED with an uncaught exception:\n" + tb, file=sys.stderr)
+        try:
+            logging.getLogger(__name__).error("HEAT FAILED with an uncaught exception:\n" + tb)
+            logging.shutdown()
+        except Exception:
+            pass
+        sys.exit(1)
