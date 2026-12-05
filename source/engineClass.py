@@ -21,6 +21,7 @@ import radClass
 import ioClass
 import plasma3DClass
 import elmerClass
+import surrogateClass
 import time
 import numpy as np
 import logging
@@ -108,6 +109,7 @@ class engineObj():
         self.plasma3D = plasma3DClass.plasma3D()
         self.hf3D = plasma3DClass.heatflux3D()
         self.FEM = elmerClass.FEM(self.rootDir, self.dataPath, self.chmod, self.UID, self.GID)
+        self.TS = surrogateClass.ThermalSurrogate(self.rootDir, self.dataPath, self.chmod, self.UID, self.GID)
 
         #set up class variables for each object
         self.MHD.allowed_class_vars()
@@ -120,6 +122,7 @@ class engineObj():
         self.IO.allowed_class_vars()
         self.FIL.allowed_class_vars()
         self.FEM.allowed_class_vars()
+        self.TS.allowed_class_vars()
 
         #setup number formats for each object
         self.MHD.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
@@ -134,6 +137,7 @@ class engineObj():
         self.plasma3D.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
         self.hf3D.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
         self.FEM.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
+        self.TS.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
         tools.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
 
         return
@@ -2429,7 +2433,8 @@ class engineObj():
             test3 = 'hfRad' in runList
             test4 = 'T' in runList #openfoam and elmer read allSources.csv, so we write it
             test5 = 'elmer' in runList
-            if (test1 + test2 + test3 + test4 + test5) > 1:
+            test6 = 'thermalSurrogate' in runList
+            if (test1 + test2 + test3 + test4 + test5 + test6) > 1:
                 #set up time and equilibrium
                 PFC.t = t
                 for PFC in self.PFCs: #using self.PFCs here, not PFCs
@@ -4502,6 +4507,7 @@ class engineObj():
         tools.initializeInput(self.plasma3D, self.infile)
         tools.initializeInput(self.hf3D, self.infile)
         tools.initializeInput(self.FEM, self.infile)
+        tools.initializeInput(self.TS, self.infile)
 
         inputDict = {
                     'shot': self.MHD.shot,
@@ -5316,6 +5322,16 @@ class engineObj():
         #set tree permissions
         tools.recursivePermissions(self.FEM.elmerOutDir, self.UID, self.GID, self.chmod)
         return
+
+    def runThermalSurrogate(self):
+        """
+        runs the external HEATthermal thermal solver (package pfcsurrogate) for the
+        PFCs listed in the elmerFile, using the HF_allSources.csv files of this tag
+        """
+        print("Running thermal surrogate engine")
+        log.info("Running thermal surrogate engine")
+        return self.TS.run(self.PFCs, self.FEM.elmerData, self.FEM.elmerDir,
+                           self.MHD.shotPath, self.MHD.timesteps)
 
     #--- Plots ---
 

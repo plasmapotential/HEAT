@@ -156,6 +156,7 @@ class TUI():
                  -norm    normal vector glyphs
                  -T       temperature calculation using openFOAM
                  -elmer   runs an Elmer FEM simulation
+                 -thermalSurrogate  fast exact thermal engine (HEATthermal), uses elmerFile
                  -Btrace  Bfield tracing from a trace csv file
 
           for multiple outputs, separate options with : (ie hfOpt:psi:T).  Note
@@ -540,6 +541,9 @@ class TUI():
         #note that if running openfoam, only the last timestep's input file
         #will be used for the openFOAM settings.
         self.ENG.inputFileList = inputFiles
+        #fail before the heat flux calculation if the thermal engine is missing
+        if 'thermalSurrogate' in runList:
+            self.ENG.TS.importEngine()
         self.ENG.runHEAT(runList)
         #run thermal analysis
         if 'T' in runList:
@@ -554,8 +558,19 @@ class TUI():
                 log.info("Please turn on csv output file switch and re-run")
 
         if 'elmer' in runList:
+            tE = time.time()
             self.loadElmer()
             self.ENG.runElmerFEM()
+            print("TIMING elmer: {:f} s".format(time.time() - tE))
+            log.info("TIMING elmer: {:f} s".format(time.time() - tE))
+
+        if 'thermalSurrogate' in runList:
+            tS = time.time()
+            if 'elmer' not in runList:
+                self.loadElmer()
+            self.ENG.runThermalSurrogate()
+            print("TIMING thermalSurrogate: {:f} s".format(time.time() - tS))
+            log.info("TIMING thermalSurrogate: {:f} s".format(time.time() - tS))
 
         print("HEAT run completed...")
         log.info("HEAT run completed...")
@@ -756,6 +771,7 @@ class TUI():
 #         -norm    normal vector glyphs
 #         -T       temperature calculation using openFOAM
 #         -elmer   runs an Elmer FEM simulation
+#         -thermalSurrogate  fast exact thermal engine (HEATthermal), uses elmerFile
 #
 #       for multiple outputs, separate options with : (ie hfOpt:psi:T).  Note
 #       that HEAT will use the first options list provided for each tag.
