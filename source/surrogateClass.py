@@ -4,19 +4,22 @@
 #Date:          20261003
 
 """
-Class for connecting HEAT heat fluxes to the HEATthermal fast thermal engine.
+Class for connecting HEAT heat fluxes to an external transient thermal solver,
+HEATthermal (Python package ``pfcsurrogate``, not part of HEAT).
 
-HEATthermal (separate repo) contains an exact replica of Elmer FEM's transient heat
-solver (same P2 mesh, quadrature, material tables, BDF1 time stepping) that runs on the
-GPU (torch + CUDA) or, if those are unavailable, on the CPU (scipy).  It is a drop-in
-alternative to the 'elmer' runList option for the heat equation: it reads the same
-elmerFile (PFCname, SIF, meshFile) from elmerDir, and the same HF_allSources.csv files.
+An alternative to the 'elmer' runList option for the heat equation: it reads the same
+elmerFile (PFCname, SIF, meshFile) from elmerDir and the same HF_allSources.csv files,
+and calls ``pfcsurrogate.run_tile`` once per PFC with SI arrays.
 
-Enable with the runList option ``thermalSurrogate``.  The HEATthermal repo must be
-visible inside the container (e.g. bind mount it to /root/source/HEATthermal).
+Enable with the runList option ``thermalSurrogate``.  The package must be installed in
+the image, or ``surrogatePath`` must point to a source checkout.  Without it, a run that
+asks for ``thermalSurrogate`` stops with an error before the heat flux calculation; runs
+that do not ask for it never import it.
 """
 import os
 import sys
+import json
+import time
 import numpy as np
 
 import toolsClass
@@ -24,6 +27,9 @@ tools = toolsClass.tools()
 
 import logging
 log = logging.getLogger(__name__)
+
+#oldest HEATthermal interface (pfcsurrogate.API_VERSION) this adapter works with
+MIN_API_VERSION = 1
 
 
 class ThermalSurrogate:
@@ -50,8 +56,8 @@ class ThermalSurrogate:
         Thermal surrogate variables:
         ----------------------------
 
-        :surrogatePath: path to the HEATthermal repository (inside the container).
-          Default /root/source/HEATthermal.
+        :surrogatePath: optional path to a HEATthermal source checkout (inside the
+          container), used instead of the installed package.  Default None.
         :surrogateDt: thermal time step [s].  10 ms reproduces Elmer runs with 10 ms steps.
         :surrogateT0: uniform initial temperature [K].
         :surrogateEngine: auto, gpu or cpu.  auto uses the GPU if torch+CUDA are available.
@@ -75,7 +81,7 @@ class ThermalSurrogate:
         """
         Set variable types / defaults for the input file variables
         """
-        defaults = dict(surrogatePath='/root/source/HEATthermal', surrogateDt=0.01,
+        defaults = dict(surrogatePath=None, surrogateDt=0.01,
                         surrogateT0=293.15, surrogateEngine='auto', surrogateTstart=None,
                         surrogateTend=None, surrogateHoldLast=False)
         for var, val in defaults.items():
@@ -89,22 +95,82 @@ class ThermalSurrogate:
         if isinstance(self.surrogateHoldLast, str):
             self.surrogateHoldLast = self.surrogateHoldLast.strip().lower() == 'true'
         self.surrogateEngine = str(self.surrogateEngine).strip().lower()
-        self.surrogatePath = str(self.surrogatePath).strip()
+        if self.surrogatePath is not None:
+            self.surrogatePath = str(self.surrogatePath).strip()
         return
 
     def importEngine(self):
-        """Import pfcsurrogate.heat_adapter from surrogatePath."""
-        if self.surrogatePath not in sys.path:
-            sys.path.insert(0, self.surrogatePath)
+        """
+        Imports the HEATthermal package (Python name pfcsurrogate) and checks its
+        API_VERSION.  surrogatePath, if it is an existing directory, is put first on
+        sys.path (development override for a source checkout); otherwise the installed
+        package is used.  Raises with a clear message if the package is absent or too old.
+        """
+        p = self.surrogatePath
+        if p is not None and os.path.isdir(p) and p not in sys.path:
+            sys.path.insert(0, p)
         try:
-            from pfcsurrogate import heat_adapter
+            import pfcsurrogate
         except ImportError as e:
-            msg = ("Could not import HEATthermal from {} ({}).  Bind mount the repo into the "
-                   "container and set surrogatePath.".format(self.surrogatePath, e))
+            msg = ("thermalSurrogate needs the HEATthermal package (Python name pfcsurrogate), "
+                   "which is not installed in this image ({}).  Use an image that includes it, "
+                   "or set surrogatePath to a HEATthermal source checkout.".format(e))
             print(msg)
-            log.info(msg)
-            raise
-        return heat_adapter
+            log.error(msg)
+            raise ImportError(msg) from e
+        api = getattr(pfcsurrogate, 'API_VERSION', 0)
+        if api < MIN_API_VERSION:
+            msg = ("thermalSurrogate needs HEATthermal API_VERSION >= {}, found {} at {}.  "
+                   "Update HEATthermal.".format(MIN_API_VERSION, api,
+                                                 getattr(pfcsurrogate, '__file__', '?')))
+            print(msg)
+            log.error(msg)
+            raise ImportError(msg)
+        return pfcsurrogate
+
+    @staticmethod
+    def readHFcsv(path):
+        """
+        HEAT point-cloud CSV (header line, then X, Y, Z [mm], q [MW/m^2]) ->
+        (xyz [m], q [W/m^2]).  NaN / inf heat flux is treated as 0.
+        """
+        d = np.genfromtxt(path, delimiter=',', skip_header=1)
+        d = d.reshape(-1, 4)
+        q = np.nan_to_num(d[:, 3], nan=0.0, posinf=0.0, neginf=0.0) * 1e6
+        return d[:, :3] * 1e-3, q
+
+    @staticmethod
+    def writeVTU(path, xyz_m, cells, point_data, time_value=None):
+        """
+        Minimal ASCII VTU writer for P2 tets (VTK_QUADRATIC_TETRA, same node order as
+        Elmer 510).  Coordinates in mm (HEAT convention).
+        """
+        pts = np.asarray(xyz_m) * 1e3
+        nc, nn = cells.shape
+        ctype = 24 if nn == 10 else 10
+        with open(path, 'w') as f:
+            f.write('<?xml version="1.0"?>\n<VTKFile type="UnstructuredGrid" version="0.1">\n'
+                    '<UnstructuredGrid>\n')
+            if time_value is not None:
+                f.write('<FieldData><DataArray type="Float64" Name="TimeValue" '
+                        'NumberOfTuples="1">%.9g</DataArray></FieldData>\n' % time_value)
+            f.write('<Piece NumberOfPoints="%d" NumberOfCells="%d">\n' % (len(pts), nc))
+            f.write('<PointData>\n')
+            for name, v in point_data.items():
+                f.write('<DataArray type="Float64" Name="%s" format="ascii">\n' % name)
+                np.savetxt(f, np.asarray(v).reshape(1, -1), fmt='%.6g')
+                f.write('</DataArray>\n')
+            f.write('</PointData>\n<Points><DataArray type="Float64" NumberOfComponents="3" '
+                    'format="ascii">\n')
+            np.savetxt(f, pts, fmt='%.9g')
+            f.write('</DataArray></Points>\n<Cells>\n<DataArray type="Int64" Name="connectivity" '
+                    'format="ascii">\n')
+            np.savetxt(f, cells, fmt='%d')
+            f.write('</DataArray>\n<DataArray type="Int64" Name="offsets" format="ascii">\n')
+            np.savetxt(f, (np.arange(nc) + 1) * nn, fmt='%d')
+            f.write('</DataArray>\n<DataArray type="UInt8" Name="types" format="ascii">\n')
+            np.savetxt(f, np.full(nc, ctype), fmt='%d')
+            f.write('</DataArray>\n</Cells>\n</Piece>\n</UnstructuredGrid>\n</VTKFile>\n')
 
     def run(self, PFCs, elmerData, elmerDir, shotPath, timesteps):
         """
@@ -113,8 +179,18 @@ class ThermalSurrogate:
         PFCs: list of HEAT PFC objects; elmerData: dict from FEM.readElmerFile();
         elmerDir: directory holding SIFs and meshes; shotPath: HEAT output path for the
         tag; timesteps: HEAT (MHD) timesteps.
+
+        Time convention (same as HEAT -> Elmer): the run starts at surrogateTstart
+        (default: first HEAT timestep) with uniform surrogateT0 and ends at
+        surrogateTend (default: last HEAT timestep).  The flux of step k is evaluated
+        at t_(k+1), linearly interpolated between HEAT timesteps, and is zero after the
+        last HEAT timestep unless surrogateHoldLast.
+
+        Outputs per PFC in <shotPath>/thermalSurrogate/<PFC>/: T_history.h5 (all
+        steps), Tmax.csv, T_<t>.vtu at each HEAT timestep and at the end,
+        summary.json; and <shotPath>/<t>/<PFC>/T_surrogate.csv at each HEAT timestep.
         """
-        ha = self.importEngine()
+        ts_engine = self.importEngine()
         if elmerDir[-1] != '/':
             elmerDir += '/'
         outRoot = shotPath + 'thermalSurrogate/'
@@ -137,23 +213,66 @@ class ThermalSurrogate:
                 print("thermalSurrogate: no HF_allSources.csv for {}".format(PFC.name))
                 log.info("thermalSurrogate: no HF_allSources.csv for {}".format(PFC.name))
                 continue
+
+            tW = time.time()
+            xyz, Q = None, []
+            for f in hfFiles:
+                xyz_f, q = self.readHFcsv(f)
+                if xyz is None:
+                    xyz = xyz_f
+                elif not np.array_equal(xyz, xyz_f):
+                    raise ValueError("thermalSurrogate: heat flux points of {} differ between "
+                                     "timesteps ({})".format(PFC.name, f))
+                Q.append(q)
+            hfTimes = np.asarray(hfTimes)
+            tStart = hfTimes.min() if self.surrogateTstart is None else self.surrogateTstart
+            tEnd = hfTimes.max() if self.surrogateTend is None else self.surrogateTend
+            n = max(1, int(round((tEnd - tStart) / self.surrogateDt)))
+            tFinal = tStart + self.surrogateDt * n
+
             out = outRoot + PFC.name.replace('.', '_') + '/'
-            res = ha.simulate_pfc(unv_file=elmerDir + params['meshFile'],
-                                  sif_file=elmerDir + params['SIF'],
-                                  hf_times=hfTimes, hf_files=hfFiles, out_dir=out,
-                                  dt=self.surrogateDt, T0=self.surrogateT0,
-                                  t_start=self.surrogateTstart, t_end=self.surrogateTend,
-                                  hold_last=self.surrogateHoldLast,
-                                  engine=self.surrogateEngine,
-                                  log=lambda m: (print(m), log.info(m)))
-            #nodal temperature CSV at each HEAT timestep (same layout as HF CSVs)
-            mesh, T, times = res['mesh'], res['T'], res['times']
-            xyz = mesh.xyz_m * 1e3
+            os.makedirs(out, exist_ok=True)
+            res = ts_engine.run_tile(elmerDir + params['meshFile'], elmerDir + params['SIF'],
+                                     hfTimes, xyz, np.asarray(Q),
+                                     self.surrogateDt, tStart, tEnd, self.surrogateT0,
+                                     hold_last=self.surrogateHoldLast,
+                                     engine=self.surrogateEngine,
+                                     return_times=list(hfTimes) + [tFinal],
+                                     cache_dir=out + 'mesh',
+                                     history_file=out + 'T_history.h5')
+            msg = ('thermalSurrogate: %s engine, %d nodes, %d steps of %.4g s (t=%.4g..%.4g)'
+                   % (res.engine, len(res.nodes_xyz), res.timings['n_steps'], self.surrogateDt,
+                      res.step_times[0], res.step_times[-1]))
+            print(msg)
+            log.info(msg)
+
+            #outputs in HEAT's layout
+            np.savetxt(out + 'Tmax.csv',
+                       np.column_stack([res.step_times, res.Tmax_surface, res.Tmax_volume]),
+                       delimiter=',', header='t[s], Tmax_surface[K], Tmax_volume[K]', comments='# ')
+            written = []
+            for tw in list(hfTimes) + [tFinal]:
+                k = int(np.argmin(np.abs(res.times - tw)))
+                name = 'T_%.6f.vtu' % res.times[k]
+                if name not in written:
+                    self.writeVTU(out + name, res.nodes_xyz, res.cells, {'T': res.T[k]}, res.times[k])
+                    written.append(name)
+            xyz_mm = res.nodes_xyz * 1e3
             for t in hfTimes:
-                k = int(np.argmin(np.abs(times - t)))
+                k = int(np.argmin(np.abs(res.times - t)))
                 d = shotPath + self.tsFmt.format(t) + '/' + PFC.name + '/'
-                np.savetxt(d + 'T_surrogate.csv', np.column_stack([xyz, T[k]]),
+                np.savetxt(d + 'T_surrogate.csv', np.column_stack([xyz_mm, res.T[k]]),
                            delimiter=',', header='X,Y,Z,T[K]')
-            results[PFC.name] = {k: v for k, v in res.items() if k not in ('T', 'mesh', 'times')}
+            summary = dict(engine=res.engine, n_steps=res.timings['n_steps'], dt=self.surrogateDt,
+                           Tmax=float(res.Tmax_volume.max()), sim_s=res.timings['solve_s'],
+                           ms_per_step=res.timings['ms_per_step'], wall_s=time.time() - tW,
+                           vtu=written, out_dir=out, timings=res.timings)
+            with open(out + 'summary.json', 'w') as fh:
+                json.dump(summary, fh, indent=1)
+            msg = 'thermalSurrogate: Tmax %.1f K, %.2f ms/step (%s)' % (
+                summary['Tmax'], summary['ms_per_step'], res.engine)
+            print(msg)
+            log.info(msg)
+            results[PFC.name] = summary
         tools.recursivePermissions(outRoot, self.UID, self.GID, self.chmod)
         return results

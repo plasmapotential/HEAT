@@ -5233,7 +5233,7 @@ class engineObj():
 
     def runThermalSurrogate(self):
         """
-        runs the HEATthermal fast thermal engine (exact Elmer replica on GPU/CPU) for the
+        runs the external HEATthermal thermal solver (package pfcsurrogate) for the
         PFCs listed in the elmerFile, using the HF_allSources.csv files of this tag
         """
         print("Running thermal surrogate engine")

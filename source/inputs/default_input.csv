@@ -102,7 +102,7 @@ elmerHEATlib, HEATLibrary.so
 #        Thermal surrogate (HEATthermal) Variables
 #        runList option: thermalSurrogate (reuses elmerDir/elmerFile)
 #==============================================================
-surrogatePath, /root/source/HEATthermal
+surrogatePath, None
 surrogateDt, 0.01
 surrogateT0, 293.15
 surrogateEngine, auto

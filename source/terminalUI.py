@@ -319,6 +319,9 @@ class TUI():
         #note that if running openfoam, only the last timestep's input file
         #will be used for the openFOAM settings.
         self.ENG.inputFileList = inputFiles
+        #fail before the heat flux calculation if the thermal engine is missing
+        if 'thermalSurrogate' in runList:
+            self.ENG.TS.importEngine()
         self.ENG.runHEAT(runList)
         #run thermal analysis
         if 'T' in runList:
