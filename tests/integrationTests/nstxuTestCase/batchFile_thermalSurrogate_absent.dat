@@ -1,0 +1,5 @@
+# thermalSurrogate without the HEATthermal package installed (the public image).  HEAT
+# must stop with a clear error before the heat flux calculation and exit non-zero.
+# See test_thermal_surrogate_absent.py.
+MachFlag, Tag, Shot, TimeStep, EQ, CAD, PFC, Input, Output
+nstx,thermalSurrogateAbsent, 204118, 0.004, g204118.00004, testCaseIBDH_v3.0.0.step, PFCs.csv, NSTXU_input.csv, hfOpt:thermalSurrogate

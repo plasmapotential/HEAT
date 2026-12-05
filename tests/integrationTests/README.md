@@ -12,6 +12,7 @@ End-to-end checks that run HEAT in **terminal/batch mode** inside the published 
 | `ciTest.py` | Minimal smoke check that the image runs and sees the mounted repo. |
 | `verify_nstxu_hf_rad_goldens.py` | Runs `batchFile_rad.dat` in Docker and compares parsed prints to the JSON goldens. |
 | `test_nstxu_hf_rad_goldens.py` | Thin pytest wrapper around the verifier (needs Docker). |
+| `test_thermal_surrogate_absent.py` | Runs `batchFile_thermalSurrogate_absent.dat` in the public image (no `pfcsurrogate`); checks HEAT stops with a clear error and a non-zero exit before the heat flux calculation. |
 
 Batch files list one HEAT job per active row: `MachFlag, Tag, Shot, TimeStep, EQ, CAD, PFC, Input, Output`. Paths inside CSVs are written for the container layout below.
 
