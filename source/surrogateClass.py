@@ -1,19 +1,19 @@
 #surrogateClass.py
-#Description:   HEAT interface to the PFCsurrogate fast thermal engine
+#Description:   HEAT interface to the HEATthermal fast thermal engine
 #Engineer:      T Looby
 #Date:          20261003
 
 """
-Class for connecting HEAT heat fluxes to the PFCsurrogate fast thermal engine.
+Class for connecting HEAT heat fluxes to the HEATthermal fast thermal engine.
 
-PFCsurrogate (separate repo) contains an exact replica of Elmer FEM's transient heat
+HEATthermal (separate repo) contains an exact replica of Elmer FEM's transient heat
 solver (same P2 mesh, quadrature, material tables, BDF1 time stepping) that runs on the
 GPU (torch + CUDA) or, if those are unavailable, on the CPU (scipy).  It is a drop-in
 alternative to the 'elmer' runList option for the heat equation: it reads the same
 elmerFile (PFCname, SIF, meshFile) from elmerDir, and the same HF_allSources.csv files.
 
-Enable with the runList option ``thermalSurrogate``.  The PFCsurrogate repo must be
-visible inside the container (e.g. bind mount it to /root/source/PFCsurrogate).
+Enable with the runList option ``thermalSurrogate``.  The HEATthermal repo must be
+visible inside the container (e.g. bind mount it to /root/source/HEATthermal).
 """
 import os
 import sys
@@ -50,8 +50,8 @@ class ThermalSurrogate:
         Thermal surrogate variables:
         ----------------------------
 
-        :surrogatePath: path to the PFCsurrogate repository (inside the container).
-          Default /root/source/PFCsurrogate.
+        :surrogatePath: path to the HEATthermal repository (inside the container).
+          Default /root/source/HEATthermal.
         :surrogateDt: thermal time step [s].  10 ms reproduces Elmer runs with 10 ms steps.
         :surrogateT0: uniform initial temperature [K].
         :surrogateEngine: auto, gpu or cpu.  auto uses the GPU if torch+CUDA are available.
@@ -75,7 +75,7 @@ class ThermalSurrogate:
         """
         Set variable types / defaults for the input file variables
         """
-        defaults = dict(surrogatePath='/root/source/PFCsurrogate', surrogateDt=0.01,
+        defaults = dict(surrogatePath='/root/source/HEATthermal', surrogateDt=0.01,
                         surrogateT0=293.15, surrogateEngine='auto', surrogateTstart=None,
                         surrogateTend=None, surrogateHoldLast=False)
         for var, val in defaults.items():
@@ -99,7 +99,7 @@ class ThermalSurrogate:
         try:
             from pfcsurrogate import heat_adapter
         except ImportError as e:
-            msg = ("Could not import PFCsurrogate from {} ({}).  Bind mount the repo into the "
+            msg = ("Could not import HEATthermal from {} ({}).  Bind mount the repo into the "
                    "container and set surrogatePath.".format(self.surrogatePath, e))
             print(msg)
             log.info(msg)
