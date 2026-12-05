@@ -1031,7 +1031,7 @@ class engineObj():
         if infile == None:
             print("No timesteps input file.  Please provide input file")
             log.info("No timesteps input file.  Please provide input file")
-            sys.exit()
+            raise ValueError("No timesteps input file.  Please provide input file")
 
         self.timestepMap = pd.read_csv(infile, comment='#')
         self.timestepMap = self.timestepMap.rename(columns=lambda x: x.strip())
@@ -2178,6 +2178,9 @@ class engineObj():
                     log.info('\nMaximum heat load on tile: {:f}'.format(max(PFC.qDiv)))
                     log.info('Theoretical optical power to this divertor: {:f}'.format(self.HF.Psol*PFC.powerFrac*self.HF.elecFrac))
                     log.info('Tessellated Total Power = {:f}'.format(PFC.powerSumOptical[tIdx]))
+                    self.recordResult(PFC, t, qPeakOptical=np.max(PFC.qDiv),
+                                      powerOptical=PFC.powerSumOptical[tIdx],
+                                      powerTheoreticalOptical=self.HF.Psol*PFC.powerFrac*self.HF.elecFrac)
                     print("Optical Calculation Time Elapsed: {:f}".format(time.time() - t0))
                     log.info("Optical Calculation Time Elapsed: {:f}\n".format(time.time() - t0))
                     powerTesselate[tIdx] += PFC.powerSumOptical[tIdx]
@@ -2200,6 +2203,7 @@ class engineObj():
                     log.info('\nSummation radiated power to this PFC = {:0.10f}'.format(PFC.powerSumRad[tIdx]))
                     print('Peak qRad to this PFC: {:0.10f}'.format(np.max(PFC.qRad)))
                     log.info('Peak qRad to this PFC: {:0.10f}'.format(np.max(PFC.qRad)))
+                    self.recordResult(PFC, t, qPeakRad=np.max(PFC.qRad), powerRad=PFC.powerSumRad[tIdx])
                 if 'B' in runList:
                     print('Writing Bfield Glyphs')
                     self.bfieldAtSurface(PFC,paraview=True)
@@ -2245,7 +2249,7 @@ class engineObj():
                 if self.CAD.mergedPFCs == True:
                     print("Cannot use mergedPFC mode for gyro orbit calculation. Set mergedPFCs to False in input file.  Aborting")
                     log.info("Cannot use mergedPFC mode for gyro orbit calculation. Set mergedPFCs to False in input file.  Aborting")
-                    sys.exit()
+                    raise ValueError("Cannot use mergedPFC mode for gyro orbit calculation. Set mergedPFCs to False in input file.")
 
                 #load GYRO settings for this timestep if applicable (terminal mode)
                 try:
@@ -2295,6 +2299,8 @@ class engineObj():
                         print('Theoretical gyro power to this divertor: {:f}'.format(self.HF.Psol*PFC.powerFrac*self.GYRO.ionFrac))
                         print('Gyro Tessellated Power = {:f}'.format(np.sum(PFC.powerSumGyro)))
                         print('Escaped Gyro Power = {:f}'.format(self.GYRO.gyroNanPower))
+                        self.recordResult(PFC, t, powerGyro=Psum,
+                                          powerTheoreticalGyro=self.HF.Psol*PFC.powerFrac*self.GYRO.ionFrac)
                         print("Gyro orbit calculation took: {:f} [s]\n".format(time.time() - tGyro))
 
 
@@ -2795,6 +2801,20 @@ class engineObj():
     #==========================================================
     #      runHEAT helper functions
     #==========================================================
+
+    def recordResult(self, PFC, t, **vals):
+        """
+        stores per-PFC, per-timestep scalars for the run manifest (results.json).
+        Only active when the caller (terminal mode) has set self.runRecord to a dict.
+        Values are copied, never modified.
+        """
+        rec = getattr(self, 'runRecord', None)
+        if rec is None:
+            return
+        entry = rec.setdefault(PFC.name, {}).setdefault(self.tsFmt.format(t), {})
+        for k, v in vals.items():
+            entry[k] = float(v)
+        return
 
     #--- Filaments ---
 
