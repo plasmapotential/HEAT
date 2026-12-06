@@ -130,6 +130,10 @@ class MHD:
           call so the (GPU-enabled) heatstructure / heatlaminar_mpi binaries run on the GPU;
           when False they run on the CPU. Requires MAFOT built with GPU support (GPU=True).
           GPU laminar mode uses a single MPI rank (NCPUs is automatically set to 1). Omit for default False.
+        :mafot_binary: boolean (input as True/False text). When True, the multiple field line
+          traces (shadow masks, filaments, runaways, Btrace) call heatstructure with -B, which
+          writes X,Y,Z as binary float64 instead of the ASCII table; much faster for large
+          traces. Requires a MAFOT heatstructure that has -B. Omit for default False.
 
         """
         self.allowed_vars = [
@@ -144,6 +148,7 @@ class MHD:
                             'BtraceFile',
                             'mafot_bbox',
                             'mafot_gpu',
+                            'mafot_binary',
                             ]
 
         return
@@ -183,7 +188,7 @@ class MHD:
                         print("Error with input file var "+var+".  Perhaps you have invalid input values?")
                         log.info("Error with input file var "+var+".  Perhaps you have invalid input values?")
 
-        bools = ['mafot_bbox', 'mafot_gpu']
+        bools = ['mafot_bbox', 'mafot_gpu', 'mafot_binary']
         for var in bools:
             if getattr(self, var, None) is not None:
                 try:
@@ -197,6 +202,8 @@ class MHD:
                     self.mafot_bbox = True
                 elif var == 'mafot_gpu':
                     self.mafot_gpu = False
+                elif var == 'mafot_binary':
+                    self.mafot_binary = False
 
         return
 
@@ -769,6 +776,9 @@ class MHD:
         #GPU flag (if enabled)
         if self.mafot_gpu:
             args.append('-g')
+        #binary X,Y,Z output (if enabled); readStructOutput reads either format
+        if getattr(self, 'mafot_binary', False):
+            args.append('-B')
         #args 3,4 are the points that we launch traces from
         args.append('-P')
         args.append(gridfile)

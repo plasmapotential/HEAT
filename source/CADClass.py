@@ -907,24 +907,17 @@ class CAD:
                 log.info("No Mesh for one of these objects.  Did you have a typo in input file?")
                 log.info("Check HEAT output for Mesh Not Found errors")
             else:
-                N_facets = mesh.CountFacets
-                x = np.zeros((N_facets,3))
-                y = np.zeros((N_facets,3))
-                z = np.zeros((N_facets,3))
-
-                for i,facet in enumerate(mesh.Facets):
-                    #mesh points
-                    for j in range(3):
-                        x[i][j] = facet.Points[j][0]
-                        y[i][j] = facet.Points[j][1]
-                        z[i][j] = facet.Points[j][2]
+                pts, nrm, ar = self.meshArrays(mesh)
+                x = pts[:,:,0].copy()
+                y = pts[:,:,1].copy()
+                z = pts[:,:,2].copy()
 
                 # scale and permute if necessary
                 x,y,z = self.scale_and_permute(x,y,z)
                 # get face normals and face centers
-                norms.append(self.faceNormals(mesh))
+                norms.append(nrm)
                 centers.append(self.faceCenters(x,y,z))
-                areas.append(self.faceAreas(mesh))
+                areas.append(ar)
                 if bndybox:
                     if verbose == True:
                         print('Part:',self.intersectParts[k].Label)
@@ -963,6 +956,34 @@ class CAD:
         z *= float(unitConvert)
         return x, y, z
 
+
+    def meshArrays(self, mesh):
+        """
+        Facet vertices, unit normals and areas of a FreeCAD mesh as numpy arrays,
+        read from mesh.Topology in one call instead of a Python loop over
+        mesh.Facets.
+
+        FreeCAD stores points in single precision and computes Facet.Normal and
+        Facet.Area in single precision, so they are computed here in float32
+        the same way. The results are identical to Facet.Points, Facet.Normal
+        and Facet.Area.
+
+        returns points (N,3,3), normals (N,3), areas (N,), all float64, in
+        mesh units.  For a mesh with no facets, normals and areas have shape (0,)
+        like faceNormals and faceAreas return.
+        """
+        pts, facets = mesh.Topology
+        p = np.array([(v.x, v.y, v.z) for v in pts], dtype=np.float64).reshape(-1, 3)
+        f = np.asarray(facets, dtype=np.int64).reshape(-1, 3)
+        if len(f) == 0:
+            return np.zeros((0, 3, 3)), np.asarray([]), np.asarray([])
+        p32 = p.astype(np.float32)
+        n = np.cross(p32[f[:,1]] - p32[f[:,0]], p32[f[:,2]] - p32[f[:,0]]).astype(np.float32)
+        length = np.sqrt((n*n).sum(axis=1, dtype=np.float32)).astype(np.float32)
+        nonzero = length != 0
+        n[nonzero] = n[nonzero] / length[nonzero, None]
+        areas = (length / np.float32(2.0)).astype(np.float64)
+        return p[f], n.astype(np.float64), areas
 
     def faceNormals(self, mesh):
         """

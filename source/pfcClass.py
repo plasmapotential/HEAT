@@ -287,16 +287,10 @@ class PFC(shadowKernels):
         """
         Store the triangle vertices for the PFC mesh. Converted to meters.
         """
-        x = np.zeros((self.Nfaces,3))
-        y = np.zeros((self.Nfaces,3))
-        z = np.zeros((self.Nfaces,3))
-
-        for i,facet in enumerate(self.mesh.Facets):
-            #mesh points
-            for j in range(3):
-                x[i][j] = facet.Points[j][0]
-                y[i][j] = facet.Points[j][1]
-                z[i][j] = facet.Points[j][2]
+        pts = CAD.meshArrays(self.mesh)[0]
+        x = pts[:,:,0].copy()
+        y = pts[:,:,1].copy()
+        z = pts[:,:,2].copy()
 
         # scale and permute if necessary
         x,y,z = CAD.scale_and_permute(x,y,z)
@@ -338,16 +332,29 @@ class PFC(shadowKernels):
         for the PFC of interest.  Default mode (None) is to use 'standard'
         mesh resolution for all PFCs
         returns numpy arrays of target vertices and normals in units of [m]
+
+        The arrays depend only on the meshes, so they are built once and reused
+        for every timestep while the CAD meshes are the same objects.  They are
+        read-only.
+
         Returns
         -------
-        targetPoints : (N_faces, 3, 3) or (N_faces, 3) depending on CAD.Facets.Points
+        targetPoints : (N_faces, 3, 3)
             Target triangle vertices in [m].
         targetNorms  : (N_faces, 3)
             Triangle normals (unit vectors).
-        meshPath     : str or None
-            Path to a PLY file containing the mesh in [m], if saveMesh=True.
-            Otherwise None.
         """
+        meshes = (tuple(CAD.ROImeshes) if mode == 'highRes' else (),
+                  tuple(CAD.intersectMeshes))
+        key = (mode, tuple(sorted(set(self.intersects))),
+               tuple(id(m) for m in meshes[0]), tuple(id(m) for m in meshes[1]))
+        cache = getattr(self, '_targetMeshCache', None)
+        if cache is not None and cache[0] == key:
+            targetPoints, targetNorms = cache[2], cache[3]
+            print("Reusing intersection mesh: {:d} faces".format(len(targetPoints)))
+            log.info("Reusing intersection mesh: {:d} faces".format(len(targetPoints)))
+            return targetPoints, targetNorms
+
         numTargetFaces = 0
         targetPoints = []
         targetNorms  = []
@@ -360,10 +367,9 @@ class PFC(shadowKernels):
             for i, target in enumerate(CAD.ROImeshes):
                 if CAD.ROIList[i] == self.name:
                     numTargetFaces += target.CountFacets
-                    # append target data
-                    for face in target.Facets:
-                        targetPoints.append(face.Points)
-                        targetNorms.append(face.Normal)
+                    pts, nrm, _ = CAD.meshArrays(target)
+                    targetPoints.append(pts)
+                    targetNorms.append(nrm.reshape(-1, 3))
 
             for i, intersect in enumerate(CAD.intersectMeshes):
                 # check if this target is a potential intersection
@@ -373,10 +379,9 @@ class PFC(shadowKernels):
                         pass
                     else:
                         numTargetFaces += intersect.CountFacets
-                        # append target data
-                        for face in intersect.Facets:
-                            targetPoints.append(face.Points)
-                            targetNorms.append(face.Normal)
+                        pts, nrm, _ = CAD.meshArrays(intersect)
+                        targetPoints.append(pts)
+                        targetNorms.append(nrm.reshape(-1, 3))
 
         # default mode: all potential intersects at "standard" resolution
         else:
@@ -394,18 +399,24 @@ class PFC(shadowKernels):
                 # check if this target is a potential intersection
                 if CAD.intersectList[i] in self.intersects:
                     numTargetFaces += target.CountFacets
-                    # append target data
-                    for face in target.Facets:
-                        targetPoints.append(face.Points)
-                        targetNorms.append(face.Normal)
+                    pts, nrm, _ = CAD.meshArrays(target)
+                    targetPoints.append(pts)
+                    targetNorms.append(nrm.reshape(-1, 3))
 
         # Convert to arrays
-        targetPoints = np.asarray(targetPoints)  # shape ~ (N_faces, 3, 3)
-        targetNorms  = np.asarray(targetNorms)   # shape ~ (N_faces, 3)
+        if numTargetFaces > 0:
+            targetPoints = np.concatenate(targetPoints, axis=0)  # (N_faces, 3, 3)
+            targetNorms  = np.concatenate(targetNorms, axis=0)   # (N_faces, 3)
+        else:
+            targetPoints = np.asarray([])
+            targetNorms  = np.asarray([])
 
         # Scale from mm -> m
         targetPoints = targetPoints / 1000.0
+        targetPoints.flags.writeable = False
+        targetNorms.flags.writeable = False
         print("INTERSECTION FACES FOR THIS PFC: {:d}".format(numTargetFaces))
+        self._targetMeshCache = (key, meshes, targetPoints, targetNorms)
         return targetPoints, targetNorms
 
 
