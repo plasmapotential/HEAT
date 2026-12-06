@@ -67,7 +67,7 @@ echo ""
 echo "=== Next steps ==="
 echo "1. Build the Docker image (must run from repo root; context is ., Dockerfile uses docker/ for COPYs):"
 echo ""
-echo "   docker build --build-arg HEAT_REF=$HEAT_REF -t plasmapotential/heat:$IMAGE_TAG -f docker/Dockerfile ."
+echo "   docker build --build-arg HEAT_REF=$HEAT_REF --build-arg HEAT_VERSION=$IMAGE_TAG -t plasmapotential/heat:$IMAGE_TAG -f docker/Dockerfile ."
 echo ""
 echo "2. Tag as latest (optional):"
 echo "   docker tag plasmapotential/heat:$IMAGE_TAG plasmapotential/heat:latest"
@@ -82,7 +82,7 @@ echo ""
 
 if [ -n "$BUILD_NOW" ]; then
   echo "Running docker build (--build passed)..."
-  docker build --build-arg HEAT_REF="$HEAT_REF" -t "plasmapotential/heat:$IMAGE_TAG" -f docker/Dockerfile .
+  docker build --build-arg HEAT_REF="$HEAT_REF" --build-arg HEAT_VERSION="$IMAGE_TAG" -t "plasmapotential/heat:$IMAGE_TAG" -f docker/Dockerfile .
   echo ""
   echo "Build done. Push with: docker push plasmapotential/heat:$IMAGE_TAG"
 fi

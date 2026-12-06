@@ -21,6 +21,7 @@ import radClass
 import ioClass
 import plasma3DClass
 import elmerClass
+import surrogateClass
 import time
 import numpy as np
 import logging
@@ -108,6 +109,7 @@ class engineObj():
         self.plasma3D = plasma3DClass.plasma3D()
         self.hf3D = plasma3DClass.heatflux3D()
         self.FEM = elmerClass.FEM(self.rootDir, self.dataPath, self.chmod, self.UID, self.GID)
+        self.TS = surrogateClass.ThermalSurrogate(self.rootDir, self.dataPath, self.chmod, self.UID, self.GID)
 
         #set up class variables for each object
         self.MHD.allowed_class_vars()
@@ -120,6 +122,7 @@ class engineObj():
         self.IO.allowed_class_vars()
         self.FIL.allowed_class_vars()
         self.FEM.allowed_class_vars()
+        self.TS.allowed_class_vars()
 
         #setup number formats for each object
         self.MHD.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
@@ -134,6 +137,7 @@ class engineObj():
         self.plasma3D.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
         self.hf3D.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
         self.FEM.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
+        self.TS.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
         tools.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
 
         return
@@ -1080,7 +1084,7 @@ class engineObj():
         if infile == None:
             print("No timesteps input file.  Please provide input file")
             log.info("No timesteps input file.  Please provide input file")
-            sys.exit()
+            raise ValueError("No timesteps input file.  Please provide input file")
 
         self.timestepMap = pd.read_csv(infile, comment='#')
         self.timestepMap = self.timestepMap.rename(columns=lambda x: x.strip())
@@ -2250,6 +2254,9 @@ class engineObj():
                     log.info('\nMaximum heat load on tile: {:f}'.format(max(PFC.qDiv)))
                     log.info('Theoretical optical power to this divertor: {:f}'.format(self.HF.Psol*PFC.powerFrac*self.HF.elecFrac))
                     log.info('Tessellated Total Power = {:f}'.format(PFC.powerSumOptical[tIdx]))
+                    self.recordResult(PFC, t, qPeakOptical=np.max(PFC.qDiv),
+                                      powerOptical=PFC.powerSumOptical[tIdx],
+                                      powerTheoreticalOptical=self.HF.Psol*PFC.powerFrac*self.HF.elecFrac)
                     print("Optical Calculation Time Elapsed: {:f}".format(time.time() - t0))
                     log.info("Optical Calculation Time Elapsed: {:f}\n".format(time.time() - t0))
                     powerTesselate[tIdx] += PFC.powerSumOptical[tIdx]
@@ -2272,6 +2279,7 @@ class engineObj():
                     log.info('\nSummation radiated power to this PFC = {:0.10f}'.format(PFC.powerSumRad[tIdx]))
                     print('Peak qRad to this PFC: {:0.10f}'.format(np.max(PFC.qRad)))
                     log.info('Peak qRad to this PFC: {:0.10f}'.format(np.max(PFC.qRad)))
+                    self.recordResult(PFC, t, qPeakRad=np.max(PFC.qRad), powerRad=PFC.powerSumRad[tIdx])
                 if 'B' in runList:
                     print('Writing Bfield Glyphs')
                     self.bfieldAtSurface(PFC,paraview=True)
@@ -2317,7 +2325,7 @@ class engineObj():
                 if self.CAD.mergedPFCs == True:
                     print("Cannot use mergedPFC mode for gyro orbit calculation. Set mergedPFCs to False in input file.  Aborting")
                     log.info("Cannot use mergedPFC mode for gyro orbit calculation. Set mergedPFCs to False in input file.  Aborting")
-                    sys.exit()
+                    raise ValueError("Cannot use mergedPFC mode for gyro orbit calculation. Set mergedPFCs to False in input file.")
 
                 #load GYRO settings for this timestep if applicable (terminal mode)
                 try:
@@ -2367,6 +2375,8 @@ class engineObj():
                         print('Theoretical gyro power to this divertor: {:f}'.format(self.HF.Psol*PFC.powerFrac*self.GYRO.ionFrac))
                         print('Gyro Tessellated Power = {:f}'.format(np.sum(PFC.powerSumGyro)))
                         print('Escaped Gyro Power = {:f}'.format(self.GYRO.gyroNanPower))
+                        self.recordResult(PFC, t, powerGyro=Psum,
+                                          powerTheoreticalGyro=self.HF.Psol*PFC.powerFrac*self.GYRO.ionFrac)
                         print("Gyro orbit calculation took: {:f} [s]\n".format(time.time() - tGyro))
 
 
@@ -2423,7 +2433,8 @@ class engineObj():
             test3 = 'hfRad' in runList
             test4 = 'T' in runList #openfoam and elmer read allSources.csv, so we write it
             test5 = 'elmer' in runList
-            if (test1 + test2 + test3 + test4 + test5) > 1:
+            test6 = 'thermalSurrogate' in runList
+            if (test1 + test2 + test3 + test4 + test5 + test6) > 1:
                 #set up time and equilibrium
                 PFC.t = t
                 for PFC in self.PFCs: #using self.PFCs here, not PFCs
@@ -2867,6 +2878,20 @@ class engineObj():
     #==========================================================
     #      runHEAT helper functions
     #==========================================================
+
+    def recordResult(self, PFC, t, **vals):
+        """
+        stores per-PFC, per-timestep scalars for the run manifest (results.json).
+        Only active when the caller (terminal mode) has set self.runRecord to a dict.
+        Values are copied, never modified.
+        """
+        rec = getattr(self, 'runRecord', None)
+        if rec is None:
+            return
+        entry = rec.setdefault(PFC.name, {}).setdefault(self.tsFmt.format(t), {})
+        for k, v in vals.items():
+            entry[k] = float(v)
+        return
 
     #--- Filaments ---
 
@@ -4482,6 +4507,7 @@ class engineObj():
         tools.initializeInput(self.plasma3D, self.infile)
         tools.initializeInput(self.hf3D, self.infile)
         tools.initializeInput(self.FEM, self.infile)
+        tools.initializeInput(self.TS, self.infile)
 
         inputDict = {
                     'shot': self.MHD.shot,
@@ -5296,6 +5322,16 @@ class engineObj():
         #set tree permissions
         tools.recursivePermissions(self.FEM.elmerOutDir, self.UID, self.GID, self.chmod)
         return
+
+    def runThermalSurrogate(self):
+        """
+        runs the external HEATthermal thermal solver (package pfcsurrogate) for the
+        PFCs listed in the elmerFile, using the HF_allSources.csv files of this tag
+        """
+        print("Running thermal surrogate engine")
+        log.info("Running thermal surrogate engine")
+        return self.TS.run(self.PFCs, self.FEM.elmerData, self.FEM.elmerDir,
+                           self.MHD.shotPath, self.MHD.timesteps)
 
     #--- Plots ---
 

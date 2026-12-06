@@ -1,0 +1,4 @@
+# Run contract test: the equilibrium file does not exist.  HEAT must exit non-zero
+# and write results.json with status "failed".  See test_run_contract.py.
+MachFlag, Tag, Shot, TimeStep, EQ, CAD, PFC, Input, Output
+nstx,missingEQ, 204118, 0.004, g204118.DOES_NOT_EXIST, testCaseIBDH_v3.0.0.step, PFCs.csv, NSTXU_input.csv, hfOpt

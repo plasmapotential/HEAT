@@ -43,6 +43,9 @@ class IO_HEAT:
         :vtpMeshOut: True or False.  Set to true to write VTP mesh files in HEAT output
         :vtpPCOut: True or False.  Set to true to write VTP point cloud (PC) files in HEAT output
         :csvOut: True or False.  Set to true to write csv point cloud files in HEAT output
+        :clearOldTimesteps: True or False (default False).  In terminal mode, delete
+          timestep directories left in this tag's output directory by an earlier run
+          whose timesteps are not part of this run.
 
         """
 
@@ -51,12 +54,15 @@ class IO_HEAT:
                             'vtpMeshOut',
                             'csvOut',
                             'glbMeshOut',
+                            'clearOldTimesteps',
                             ]
         return
 
 
     def setTypes(self):
         trueList = ['t','T','true','True','TRUE','Tru','TRU']
+        clr = getattr(self, 'clearOldTimesteps', None)
+        self.clearOldTimesteps = (clr is True) or (clr in trueList)
         try:
             if self.vtpPCOut in trueList:
                 self.vtpPCMask = True

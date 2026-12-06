@@ -238,7 +238,9 @@ RUN export PIP_BREAK_SYSTEM_PACKAGES=1 && \
 # PyFoam 2023.7 vendors six 1.10.0, whose six.moves importer relies on the find_module
 # protocol that Python 3.12 (Ubuntu 24) removed -> "No module named PyFoam.ThirdParty.six.moves".
 # Overlay the pip-installed six (>=1.13, has find_spec) onto PyFoam's vendored copy.
-RUN python3 -c "import six,os,shutil; d=os.path.dirname(six.__file__); shutil.copy(six.__file__, os.path.join(d,'PyFoam','ThirdParty','six.py'))"
+# six and PyFoam can sit in different site-packages (apt vs pip), so locate PyFoam itself.
+RUN python3 -c "import six,os,shutil,importlib.util as u; d=u.find_spec('PyFoam').submodule_search_locations[0]; shutil.copy(six.__file__, os.path.join(d,'ThirdParty','six.py'))" && \
+    python3 -c "import PyFoam.ThirdParty.six.moves"
 
 
 #make build dirs
@@ -289,6 +291,11 @@ ENV PATH $PATH:/root/builds/openfoam/platforms/linux64GccDPInt32Opt/bin
 ENV PATH $PATH:/root/builds/swak4foam/bin
 ENV PATH $PATH:/root/builds/M3DC1/bin
 ENV PYTHONPATH $PYTHONPATH:/usr/lib/freecad-python3/lib
+
+# HEAT version recorded in each run's results.json (terminalUI.heatVersion).
+# Set to the image tag at build time: --build-arg HEAT_VERSION=v4.3.4 (defaults to HEAT_REF).
+ARG HEAT_VERSION=
+ENV HEAT_VERSION=${HEAT_VERSION:-${HEAT_REF}}
 
 # expose port
 EXPOSE 8050

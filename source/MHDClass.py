@@ -645,7 +645,7 @@ class MHD:
         phi = np.degrees(phi)
         #Save R,phi,Z into a special initial condition grid file for MAFOT
         array = np.column_stack((R,phi,Z))
-        tools.savetxt(gridfile, array, delimiter='\t',fmt='%.10f')
+        tools.savePointsTxt(gridfile, array, fmt='%.10f', delimiter='\t')
         return
 
 
@@ -710,12 +710,13 @@ class MHD:
         #run MAFOT structure for points in gridfile
         print(args)
         self.runMAFOT(args, controlfilePath)
-        from subprocess import run
-        current_env = os.environ.copy()
+        import glob
         try:
             print("Removing MAFOT logs")
             log.info("Removing MAFOT logs")
-            run(['rm', 'log_*'], env=current_env, cwd=controlfilePath)
+            #glob here: without a shell, 'rm log_*' never matched any file
+            for f in glob.glob(os.path.join(controlfilePath, 'log_*')):
+                os.remove(f)
         except:
             print("Cannot delete MAFOT logs")
             log.info("Cannot delete MAFOT logs")

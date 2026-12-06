@@ -84,3 +84,4 @@ jobs:
           tags: ${{ inputs.docker_repository }}:${{ inputs.image_tag }}
           build-args: |
             HEAT_REF=${{ env.HEAT_REF }}
+            HEAT_VERSION=${{ inputs.image_tag }}

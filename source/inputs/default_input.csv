@@ -6,6 +6,7 @@
 vtpMeshOut, True
 vtpPCOut, True
 csvOut, True
+clearOldTimesteps, False
 #=============================================================
 #                CAD Variables
 #=============================================================
@@ -98,6 +99,17 @@ meshFEMmaxRes, 1.0
 elmerDir, /root/terminal/sparc/elmer/
 elmerFile, elmerFile.csv
 elmerHEATlib, HEATLibrary.so
+#==============================================================
+#        Thermal surrogate (HEATthermal) Variables
+#        runList option: thermalSurrogate (reuses elmerDir/elmerFile)
+#==============================================================
+surrogatePath, None
+surrogateDt, 0.01
+surrogateT0, 293.15
+surrogateEngine, auto
+surrogateTstart, None
+surrogateTend, None
+surrogateHoldLast, False
 #=============================================================
 #                3D Plasma Variables
 #=============================================================

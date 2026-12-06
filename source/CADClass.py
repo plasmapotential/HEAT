@@ -322,7 +322,7 @@ class CAD:
                     log.info("your PFC file so that all PFCnames correspond to STEP file") 
                     log.info("object names (not .stls)  for HEAT meshing.")
                     log.info("Exiting...\n")
-                    sys.exit()
+                    raise ValueError("Cannot mix user supplied meshes (.stl) with HEAT meshed STEP objects in the PFC file")
                 if resolution == None:
                     if type(self.ROIresolutions[idx]) == str:
                         resolution = self.ROIresolutions[idx]
@@ -386,7 +386,7 @@ class CAD:
                     log.info("your PFC file so that all PFCnames correspond to STEP file") 
                     log.info("object names (not .stls)  for HEAT meshing.")
                     log.info("Exiting...\n")
-                    sys.exit()
+                    raise ValueError("Cannot mix user supplied meshes (.stl) with HEAT meshed STEP objects in the PFC file")
                 #standard meshing algorithm
                 if type(resolution) == str:
                     name = self.STLpath + partnum + "___"+resolution+".stl".format(resolution)

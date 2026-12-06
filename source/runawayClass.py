@@ -207,7 +207,7 @@ class Runaways:
         except:
             print("\n\nError setting up RE time.  Check your RE file\n\n")
             log.info("\n\nError setting up RE time.  Check your RE file\n\n")
-            sys.exit()
+            raise RuntimeError("Error setting up RE time.  Check your RE file")
         return
     
     def initializeREdistFromDict(self, REDict:dict, id:int, ep:object):
@@ -257,7 +257,7 @@ class Runaways:
         except:
             print("\n\nCould not initialize runaways.  Check your input file!")
             log.info("\n\nCould not initialize runaways.  Check your input file!")
-            sys.exit()
+            raise RuntimeError("Could not initialize runaways.  Check your input file!")
 
         return
     
