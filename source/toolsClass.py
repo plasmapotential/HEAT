@@ -1102,11 +1102,29 @@ class tools:
         """
         Reads output file from MAFOT structure program
         """
-        #np.loadtxt is numpy's C parser; reading only X,Y,Z it is ~5x faster than
-        #np.genfromtxt and gives bit-identical values (both round correctly)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning) #empty-file warning; handled below
-            structdata = np.loadtxt(file, comments='#', usecols=(0,1,2), ndmin=2)
+        #binary output of heatstructure -B (MHD input mafot_binary): an 8 byte magic
+        #"MAFOTSB" + version 1, int32 number of columns, int32 reserved, then float64 rows
+        #starting with X,Y,Z
+        with open(file, 'rb') as f:
+            magic = f.read(8)
+            if magic == b'MAFOTSB\x01':
+                ncol = int(np.frombuffer(f.read(4), dtype='<i4')[0])
+                f.read(4)
+                structdata = np.fromfile(f, dtype='<f8')
+                if ncol < 3 or structdata.size % ncol != 0:
+                    msg = "MAFOT binary structure output {:s} is truncated or invalid".format(file)
+                    print(msg)
+                    log.error(msg)
+                    raise RuntimeError(msg)
+                structdata = structdata.reshape(-1, ncol)[:, :3]
+            else:
+                structdata = None
+        if structdata is None:
+            #np.loadtxt is numpy's C parser; reading only X,Y,Z it is ~5x faster than
+            #np.genfromtxt and gives bit-identical values (both round correctly)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning) #empty-file warning; handled below
+                structdata = np.loadtxt(file, comments='#', usecols=(0,1,2), ndmin=2)
         if structdata.size == 0:
             #MAFOT wrote its header and nothing else: the trace aborted (see MAFOT's error text
             #in the log). Failing here names the cause; indexing on would raise an obscure IndexError.
