@@ -343,7 +343,11 @@ skipped or wrong.
 - **Stale mesh cache**: HEAT caches meshes under `~/HEAT/data/`; `overWriteMask, True`
   in the input file forces shadow-mask recompute. If CAD changed but filenames didn't,
   clear the old case output directory.
-- **`intersectName: all`** on a large assembly makes meshing the dominant cost.
+- **`intersectName: all`** on a large assembly makes meshing the dominant cost. Set
+  `meshCache, <dir>` in the input file to reuse meshes: HEAT keeps FreeCAD `.bms` meshes in
+  `<dir>/<SHA-256 of the CAD file, 16 hex>/` with `parts.json`, loads them even with
+  `overWriteMask True`, opens the CAD file only for a missing mesh, and adds new meshes when
+  `<dir>` is writable. A changed CAD file gets a new subdirectory. `<dir>` is a container path.
 - **Symlinks** must stay within the mounted case directory.
 - **Units**: resolution mm, timesteps s, power MW (`P` in input file), lq in mm.
 - **radFile / elmerDir paths** in the input file are container paths
