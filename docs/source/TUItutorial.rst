@@ -153,11 +153,12 @@ In this directory, the batch files of any test cases are provided. The batch fil
 
     cd  /root/source/HEAT/ tests/integrationTests/nstxuTestCase/nstx/elmer
 
-The subdirectory contains three key files: 
+The subdirectory contains two key files: 
 
-  1) the custom HEAT library HEATLibrary.so, which interpolates and maps the HEAT-calculated heat flux profile to the FEM mesh surface in order to obtain the temperature gradient which serves as an input to solve Fourier’s heat conduction equation.
-  2) the boundary ELMER file caseTemp.sif, which summarizes any information to initiate the ELMER simulation including material properties, the partial differential equations to be solved, and the initial and all surface boundary conditions
-  3)  the ELMER input file elmerFile.csv, which summarizes the respective input files and names required for the simulation (PFCname, .SIF, meshFile). PFCname specifies the name of the PFC element to be examined within the .stp file provided for the HEAT run.
+  1) the boundary ELMER file caseTemp.sif, which summarizes any information to initiate the ELMER simulation including material properties, the partial differential equations to be solved, and the initial and all surface boundary conditions
+  2)  the ELMER input file elmerFile.csv, which summarizes the respective input files and names required for the simulation (PFCname, .SIF, meshFile). PFCname specifies the name of the PFC element to be examined within the .stp file provided for the HEAT run.
+
+The SIF calls the custom HEAT library HEATLibrary.so, which maps the HEAT-calculated heat flux profile to the FEM mesh surface as the heat flux boundary condition (source in source/elmer/). HEAT compiles it against the installed ELMER (in the container, at image build) and uses it by default; a HEATLibrary.so in the case directory is not used, because a compiled ELMER library only works with the ELMER build it was compiled for. To use a library of your own, give its name in the input file variable elmerHEATlib: a .f90 file is compiled with elmerf90, a .so file is used as is.
 
 A FEM mesh file is not mandatory to provide, but is recommended to incorporate FEM boundary conditions, which must be predefined during mesh generation: the FEM mesh generator incorporated into HEAT provides a generic mesh based on the provided .stp file and PFCname without dedicated boundary conditions. The ELMER output is stored in a data format compatible with HEAT and ParaView for post-processing.
 

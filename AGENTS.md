@@ -69,6 +69,11 @@ python3 tests/integrationTests/verify_nstxu_hf_rad_goldens.py \
 pytest tests/integrationTests/test_nstxu_hf_rad_goldens.py -v
 ```
 
+**Elmer temperature check** (runs `batchFile_optical_elmer.dat`, checks the peak temperature of each Elmer frame):
+```bash
+python3 tests/integrationTests/verify_nstxu_elmer.py --docker-image plasmapotential/heat:<tag>
+```
+
 **Run contract check** (missing input must give a non-zero exit and a failed `results.json`):
 ```bash
 python3 tests/integrationTests/test_run_contract.py --docker-image plasmapotential/heat:<tag>
@@ -343,6 +348,11 @@ skipped or wrong.
 - **Units**: resolution mm, timesteps s, power MW (`P` in input file), lq in mm.
 - **radFile / elmerDir paths** in the input file are container paths
   (`/root/terminal/...`), not host paths.
+- **Elmer user library**: HEAT uses its own `HEATLibrary.so`, compiled against the image's
+  Elmer at image build (`HEAT_ELMER_LIB`); a `HEATLibrary.so` in `elmerDir` is ignored. A
+  compiled Elmer library only works with the Elmer build it was compiled for, and with
+  another build it can return zero heat flux while Elmer exits 0. For your own library set
+  `elmerHEATlib` to another name: a `.f90` is compiled with `elmerf90`, a `.so` is used as is.
 - **`mafot_gpu, True` on a GPU MAFOT was not built for** fails at the first field-line
   trace with `CUDA error ... no kernel image is available for execution on the device`,
   then `MAFOT exited with code 1` from `MHDClass.runMAFOT`. Either set `mafot_gpu, False`
