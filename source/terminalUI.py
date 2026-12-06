@@ -333,7 +333,9 @@ class TUI():
         manifest['timesteps'] = [float(t) for t in self.ENG.timesteps]
 
         #read GEQDSK and load into MHD object
+        tSetup = time.time()
         self.loadMHD(machInDir, eqFileNames, timesteps)
+        self.ENG.timing("setup loadMHD", tSetup)
 
         #if we are only running a Bfield trace, no need to load CAD
         if 'Btrace' in runList and len(runList) == 1:
@@ -342,12 +344,16 @@ class TUI():
             #read CAD and initialize CAD objects
             #note: current version of HEAT only supports single CAD file
             #per tag
+            t = time.time()
             self.loadCAD(CADfiles[0], machInDir)
+            self.ENG.timing("setup loadCAD", t)
 
             #read PFC file and initialize PFC objects
             #note: current version of HEAT only supports single CAD file
             #per tag
+            t = time.time()
             self.loadPFCs(PFCfiles[0])
+            self.ENG.timing("setup loadPFCs", t)
 
         #note that we load HF settings (optical, gyro, rad) dynamically
         #from input file in the self.ENG.runHEAT loop
@@ -358,6 +364,8 @@ class TUI():
         #optionally delete timestep directories from earlier runs of this tag
         if self.ENG.IO.clearOldTimesteps:
             self.clearOldTimesteps()
+
+        self.ENG.timing("setup total", tSetup)
 
         #run HEAT
         #note: current version of HEAT only supports single runList

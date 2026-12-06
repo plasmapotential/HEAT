@@ -962,6 +962,15 @@ class engineObj():
 
         return
 
+    def timing(self, name, t0):
+        """
+        prints and logs the wall time since t0 as 'TIMING <name>: <s> s'
+        """
+        msg = "TIMING {}: {:f} s".format(name, time.time() - t0)
+        print(msg)
+        log.info(msg)
+        return
+
     def getCADfromTUI(self,CADfile):
         """
         Loads CAD file for terminal users.  Here we call this file an STPfile,
@@ -1025,8 +1034,12 @@ class engineObj():
                         self.CAD.overWriteMask = True
                         print("Overwriting CAD data per user input file overWriteMask variable.")
             self.CAD.STPfile = newSTPpath
-            #load STP file using FreeCAD
-            self.CAD.loadSTEP()
+            #load STP file using FreeCAD, unless the mesh cache defers it
+            t = time.time()
+            if self.CAD.setupMeshCache(CADfile):
+                self.CAD.loadSTEP()
+                self.CAD.writeMeshCacheManifest()
+            self.timing("setup loadSTEP", t)
         return
 
     def getPFCdataFromGUI(self, data):
@@ -1103,9 +1116,13 @@ class engineObj():
         #if defaultMask is true read default pfc file
         if defaultMask is True:
             self.readPFCfile(self.pfcFile)
+        t = time.time()
         self.CAD.getROI(self.timestepMap)
         self.CAD.getROImeshes()
+        self.timing("setup ROI meshes", t)
+        t = time.time()
         self.CAD.writeMesh2file(self.CAD.ROImeshes, self.CAD.ROI, self.CAD.ROIresolutions, path=self.CAD.STLpath)
+        self.timing("setup ROI mesh write", t)
         print("Calculating HF on these tiles:")
         log.info("Calculating HF on these tiles:")
         print(self.CAD.ROIList)
@@ -1114,19 +1131,24 @@ class engineObj():
         #Find potential intersections by file as they correspond to ROI PFCs,
         # then mesh them using FreeCAD Standard mesh algorithm
         # or use user supplied meshes (BYOM=True)
+        t = time.time()
         self.CAD.getIntersectsFromFile(self.timestepMap)
         self.CAD.getIntersectMeshes(resolution=self.CAD.gridRes)
+        self.timing("setup intersect meshes", t)
+        t = time.time()
         self.CAD.writeMesh2file(self.CAD.intersectMeshes,
                                 self.CAD.intersectList,
                                 path=self.CAD.STLpath,
                                 resolution=self.CAD.gridRes
                                 )
+        self.timing("setup intersect mesh write", t)
         print("All potential intersects on these tiles:")
         log.info("All potential intersects on these tiles:")
         print(self.CAD.intersectList)
         log.info(self.CAD.intersectList)
         print(self.MHD.timesteps)
 
+        t = time.time()
         self.PFCs = []
         #initialize PFC objects for each ROI part
         for i,row in self.timestepMap.iterrows():
@@ -1134,6 +1156,7 @@ class engineObj():
             PFC.setupNumberFormats(self.tsSigFigs, self.shotSigFigs)
             PFC.makePFC(self.MHD, self.CAD, i, clobberFlag=True)
             self.PFCs.append(PFC)
+        self.timing("setup makePFC", t)
 
         #Build HEAT file tree
         tools.buildDirectories(self.CAD.ROIList,
@@ -4925,7 +4948,7 @@ class engineObj():
                 log.info("Mesh already exists.")
             else:
                 partIdx = np.where(self.CAD.ROI == PFC.name)[0][0]
-                part = self.CAD.ROIparts[partIdx]
+                part = self.CAD.getROIpart(partIdx)
                 meshSTL = self.CAD.part2meshStandard(part)
                 self.CAD.writeMesh2file(meshSTL, PFC.name, path=self.CAD.STLpath, resolution='standard')
 
@@ -4942,7 +4965,7 @@ class engineObj():
             #validMesh = meshInQuestion.is_watertight()
             #Test STL to make sure it is watertight (freecad)
             partIdx = np.where(self.CAD.ROI == PFC.name)[0][0]
-            part = self.CAD.ROIparts[partIdx]
+            part = self.CAD.getROIpart(partIdx)
             meshInQuestion = self.CAD.readMesh(stlfile)
             validMesh = meshInQuestion.isSolid()
 
@@ -5190,7 +5213,7 @@ class engineObj():
                 print("Creating new FEM mesh.")
                 log.info("Creating new FEM mesh.")
                 partIdx = self.CAD.ROIList.index(PFC.name)
-                part = self.CAD.ROIparts[partIdx]
+                part = self.CAD.getROIpart(partIdx)
 
                 if meshAlg == 'gmsh':
                     print("Using GMSH mesh algorithm")
@@ -5215,7 +5238,7 @@ class engineObj():
                     print("User supplied FEM mesh does not exist.  Creating new mesh.")
                     log.info("User supplied FEM mesh does not exist.  Creating new mesh.")
                     partIdx = self.CAD.ROIList.index(PFC.name)
-                    part = self.CAD.ROIparts[partIdx]
+                    part = self.CAD.getROIpart(partIdx)
                     if meshAlg == 'gmsh':
                         print("Using GMSH mesh algorithm")
                         log.info("Using GMSH mesh algorithm")
