@@ -248,10 +248,10 @@ class shadowKernels:
                 q2 = structData[1::2, :]  # odd indexes are second trace point
                 # build render engine scene and calculate intersections
                 if rtm == 'mitsuba_cpu':
-                    scene = self.buildMitsubaScene(targetPoints[fwdUseTgt], mitsubaMode='cpu')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu', subset=fwdUseTgt, cache=True)
                     intersect_mask = self.intersectTestMitsuba(q1, q2, scene, mitsubaMode='cpu')
                 elif rtm == 'mitsuba_gpu':
-                    scene = self.buildMitsubaScene(targetPoints[fwdUseTgt], mitsubaMode='cuda')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda', subset=fwdUseTgt, cache=True)
                     intersect_mask = self.intersectTestMitsuba(q1, q2, scene, mitsubaMode='cuda')
                 else:  # use open3D
                     self.buildOpen3Dscene(targetPoints[fwdUseTgt])
@@ -274,10 +274,10 @@ class shadowKernels:
                 q2 = structData[0::2, :]  # even indexes are second trace point
                 # build render engine scene and calculate intersections
                 if rtm == 'mitsuba_cpu':
-                    scene = self.buildMitsubaScene(targetPoints[revUseTgt], mitsubaMode='cpu')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu', subset=revUseTgt, cache=True)
                     intersect_mask = self.intersectTestMitsuba(q1, q2, scene, mitsubaMode='cpu')
                 elif rtm == 'mitsuba_gpu':
-                    scene = self.buildMitsubaScene(targetPoints[revUseTgt], mitsubaMode='cuda')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda', subset=revUseTgt, cache=True)
                     intersect_mask = self.intersectTestMitsuba(q1, q2, scene, mitsubaMode='cuda')
                 else:  # use open3D
                     self.buildOpen3Dscene(targetPoints[revUseTgt])
@@ -300,9 +300,9 @@ class shadowKernels:
         # ===INTERSECTION TEST 2 (multiple steps up field line)
         # build scene once outside of loop
         if rtm == 'mitsuba_cpu':
-            scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu')
+            scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu', cache=True)
         elif rtm == 'mitsuba_gpu':
-            scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda')
+            scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda', cache=True)
         else:  # use open3D
             scene = self.buildOpen3Dscene(targetPoints)
 
@@ -497,10 +497,10 @@ class shadowKernels:
                 q2Fwd0 = structData[:, 1, :].reshape(-1, 3)
 
                 if rtm == 'mitsuba_cpu':
-                    scene = self.buildMitsubaScene(targetPoints[fwdUseTgt], mitsubaMode='cpu')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu', subset=fwdUseTgt, cache=True)
                     self.shadowed_mask[use[fwdUse]] = self.intersectTestMitsuba(q1Fwd0, q2Fwd0, scene, mitsubaMode='cpu')
                 elif rtm == 'mitsuba_gpu':
-                    scene = self.buildMitsubaScene(targetPoints[fwdUseTgt], mitsubaMode='cuda')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda', subset=fwdUseTgt, cache=True)
                     self.shadowed_mask[use[fwdUse]] = self.intersectTestMitsuba(q1Fwd0, q2Fwd0, scene, mitsubaMode='cuda')
                 else:
                     self.buildOpen3Dscene(targetPoints[fwdUseTgt])
@@ -530,10 +530,10 @@ class shadowKernels:
                 q2Rev0 = structData[:, 1, :].reshape(-1, 3)
 
                 if rtm == 'mitsuba_cpu':
-                    scene = self.buildMitsubaScene(targetPoints[revUseTgt], mitsubaMode='cpu')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu', subset=revUseTgt, cache=True)
                     self.shadowed_mask[use[revUse]] = self.intersectTestMitsuba(q1Rev0, q2Rev0, scene, mitsubaMode='cpu')
                 elif rtm == 'mitsuba_gpu':
-                    scene = self.buildMitsubaScene(targetPoints[revUseTgt], mitsubaMode='cuda')
+                    scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda', subset=revUseTgt, cache=True)
                     self.shadowed_mask[use[revUse]] = self.intersectTestMitsuba(q1Rev0, q2Rev0, scene, mitsubaMode='cuda')
                 else:
                     self.buildOpen3Dscene(targetPoints[revUseTgt])
@@ -556,10 +556,10 @@ class shadowKernels:
             seg2seed = np.repeat(face_idx_all, MHD.nTrace - 1)
 
             if rtm == 'mitsuba_cpu':
-                scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu')
+                scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cpu', cache=True)
                 ray_mask = self.intersectTestMitsuba(q1_all, q2_all, scene, mitsubaMode='cpu')
             elif rtm == 'mitsuba_gpu':
-                scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda')
+                scene = self.buildMitsubaScene(targetPoints, mitsubaMode='cuda', cache=True)
                 ray_mask = self.intersectTestMitsuba(q1_all, q2_all, scene, mitsubaMode='cuda')
             else:
                 self.buildOpen3Dscene(targetPoints)
@@ -574,7 +574,8 @@ class shadowKernels:
         print("Completed Intersection Check")
         return self.shadowed_mask
 
-    def buildMitsubaScene(self, targets, mitsubaMode='cuda', dedup_tol=1e-9):
+    def buildMitsubaScene(self, targets, mitsubaMode='cuda', dedup_tol=1e-9,
+                          subset=None, cache=False):
         """
         Mitsuba scene build from triangle vertices using direct Mesh instantiation.
 
@@ -588,6 +589,14 @@ class shadowKernels:
             Triangle vertices in meters (PFC coordinates; see buildTargetMesh).
         dedup_tol : float
             Quantization tolerance.
+        subset : index array or None
+            Build the scene from targets[subset] only.  The scene is the same
+            as buildMitsubaScene(targets[subset]).
+        cache : bool
+            Keep the vertex deduplication of targets, and the scene of all of
+            targets, for the next call with the same targets array.  Only for
+            arrays that are not changed in place (buildTargetMesh returns
+            read-only arrays).
         """
         current_variant = getattr(mi, 'variant', lambda: None)()
         target_variant = 'cuda_ad_rgb' if mitsubaMode == 'cuda' else 'llvm_ad_rgb'
@@ -597,18 +606,32 @@ class shadowKernels:
             except Exception as e:
                 print(f"[HEAT] Warning: Could not switch variant to {target_variant}. Current: {current_variant}")
 
-        targets = np.asarray(targets)
-        if targets.ndim != 3 or targets.shape[1:] != (3, 3):
-            raise ValueError("targets must have shape (Nt, 3, 3)")
-
-        Nt = targets.shape[0]
-        verts = targets.reshape(Nt * 3, 3)
-
-        q = np.round(verts / dedup_tol).astype(np.int64)
-        uq, inv = np.unique(q, axis=0, return_inverse=True)
-
-        vertices_np = (uq.astype(np.float64) * dedup_tol).astype(np.float32)
-        faces_np = inv.reshape(Nt, 3).astype(np.uint32)
+        if not cache:
+            if subset is not None:
+                targets = np.asarray(targets)[subset]
+            vertices_np, faces_np = self.dedupVertices(targets, dedup_tol)
+        else:
+            c = getattr(self, '_mitsubaCache', None)
+            if c is None or c['targets'] is not targets or c['tol'] != dedup_tol:
+                uq, inv = self.dedupVertices(targets, dedup_tol, quantized=True)
+                c = {'targets': targets, 'tol': dedup_tol, 'uq': uq,
+                     'faces': inv.reshape(-1, 3), 'scenes': {}}
+                self._mitsubaCache = c
+            if subset is None:
+                if target_variant in c['scenes']:
+                    self.scene = c['scenes'][target_variant]
+                    return self.scene
+                used = None
+                faces = c['faces']
+            else:
+                faces = c['faces'][subset]
+                # vertices used by the subset, in the order np.unique would
+                # give them for targets[subset]
+                used, faces = np.unique(faces, return_inverse=True)
+                faces = faces.reshape(-1, 3)
+            uq = c['uq'] if used is None else c['uq'][used]
+            vertices_np = (uq.astype(np.float64) * dedup_tol).astype(np.float32)
+            faces_np = faces.astype(np.uint32)
 
         mesh = mi.Mesh("targets",
                        vertex_count=len(vertices_np),
@@ -629,7 +652,35 @@ class shadowKernels:
 
         scene = mi.load_dict(scene_dict)
         self.scene = scene
+        if cache and subset is None:
+            self._mitsubaCache['scenes'][target_variant] = scene
         return scene
+
+    def dedupVertices(self, targets, dedup_tol=1e-9, quantized=False):
+        """
+        Shared vertex list of a triangle soup for buildMitsubaScene.
+
+        targets is (Nt,3,3).  Vertices are quantized to dedup_tol and sorted.
+        Returns float32 vertices and (Nt,3) uint32 faces, or with
+        quantized=True the int64 quantized vertices and the int64 face
+        indices.
+        """
+        targets = np.asarray(targets)
+        if targets.ndim != 3 or targets.shape[1:] != (3, 3):
+            raise ValueError("targets must have shape (Nt, 3, 3)")
+
+        Nt = targets.shape[0]
+        verts = targets.reshape(Nt * 3, 3)
+
+        q = np.round(verts / dedup_tol).astype(np.int64)
+        uq, inv = np.unique(q, axis=0, return_inverse=True)
+        inv = inv.reshape(-1)
+        if quantized:
+            return uq, inv
+
+        vertices_np = (uq.astype(np.float64) * dedup_tol).astype(np.float32)
+        faces_np = inv.reshape(Nt, 3).astype(np.uint32)
+        return vertices_np, faces_np
 
     def intersectTestMitsuba(self,
                              q1,
