@@ -75,9 +75,11 @@ class FEM:
         :elmerFile: CSV file that contains information about the Elmer run.  See
           function "readElmerFile()" for more information.  This file should be location
           in the elmerDir.
-        :elmerHEATlib: Fortan shared object (.so) file that is called from the SIF.  This
-          file should be located in the elmerDir.  We allow this file to be dynamically 
-          loaded by the user so that they can employ any Elmer User Defined Function.
+        :elmerHEATlib: Elmer user library called from the SIF.  The default,
+          HEATLibrary.so, is HEAT's own library compiled against the installed Elmer.
+          Any other name is the user's own library in elmerDir, for any Elmer User
+          Defined Function: a .f90 file is compiled with elmerf90, a .so file is used
+          as is.  See prepareHEATlib().
         :numberpartitions: integer MPI rank count for parallel Elmer.  When > 0, ElmerGrid
           splits the mesh with Metis (-metis N 3) and ElmerSolver is launched via
           mpirun -np N.  If partitioning fails, falls back to serial ElmerSolver.
@@ -325,6 +327,74 @@ class FEM:
         tools.recursivePermissions(meshDir, self.UID, self.GID, self.chmod)        
         return
     
+    def prepareHEATlib(self):
+        """
+        Puts the Elmer user library that the SIF calls into elmerOutDir.
+
+        A compiled Elmer library only works with the Elmer build it was compiled
+        against: with another build it can return zero heat flux without an error.
+        So HEAT compiles its own library against the installed Elmer:
+
+        elmerHEATlib = HEATLibrary.so (the default): HEAT's nodal heat flux reader and
+          ReX functions.  In the container this is the library built into the image
+          (HEAT_ELMER_LIB, see docker/Dockerfile); elsewhere HEAT compiles
+          source/elmer/*.f90 with elmerf90.  A HEATLibrary.so in elmerDir is not used.
+        elmerHEATlib = <name>.f90: your own library, compiled from elmerDir with
+          elmerf90 into <name>.so.  The SIF calls it as "<name>".
+        elmerHEATlib = <name>.so: your own library, copied from elmerDir as is.  It
+          must have been compiled against the Elmer in this container.
+        """
+        lib = self.elmerHEATlib if self.elmerHEATlib else 'HEATLibrary.so'
+        if lib == 'HEATLibrary.so':
+            if os.path.isfile(self.elmerDir + lib):
+                msg = ("Ignoring " + self.elmerDir + lib + ": HEAT uses its own HEATLibrary.so, "
+                       "compiled against this Elmer.  To use a library of your own, give it "
+                       "another name in elmerHEATlib (a .f90 file is compiled for you).")
+                print(msg)
+                log.info(msg)
+            src = os.environ.get('HEAT_ELMER_LIB', '')
+            if not os.path.isfile(src):
+                elmerSrc = os.path.join(self.rootDir, 'elmer')
+                src = self.compileElmerLib(
+                    [os.path.join(elmerSrc, f) for f in ['HFReaderModule.f90', 'ReXModule.f90']], lib)
+        elif lib.endswith('.f90'):
+            lib = lib[:-4] + '.so'
+            src = self.compileElmerLib([self.elmerDir + self.elmerHEATlib], lib)
+        else:
+            src = self.elmerDir + lib
+            msg = ("Using " + src + " as is.  It must be compiled against this container's Elmer, "
+                   "or it can return zero heat flux without an error.")
+            print(msg)
+            log.info(msg)
+        shutil.copyfile(src, self.elmerOutDir + lib)
+        return
+
+    def compileElmerLib(self, sources, libName):
+        """
+        Compiles Fortran sources into an Elmer user library with elmerf90.
+        Returns the path of the library, in a build directory under dataPath.
+        Compiles once per HEAT session.
+        """
+        key = (tuple(sources), libName)
+        cache = self.__dict__.setdefault('_elmerLibCache', {})
+        if key in cache:
+            return cache[key]
+        from subprocess import run
+        buildDir = os.path.join(self.dataPath, 'elmerLib')
+        os.makedirs(buildDir, exist_ok=True)
+        for f in sources:
+            if not os.path.isfile(f):
+                raise FileNotFoundError("Elmer library source not found: " + f)
+            shutil.copy(f, buildDir)
+        args = ['elmerf90', '-o', libName] + [os.path.basename(f) for f in sources]
+        print("Compiling Elmer library: " + " ".join(args))
+        log.info("Compiling Elmer library: " + " ".join(args))
+        result = run(args, cwd=buildDir, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError("elmerf90 failed for " + libName + ":\n" + result.stdout + result.stderr)
+        cache[key] = os.path.join(buildDir, libName)
+        return cache[key]
+
     def runElmerSolve(self, SIFfile, name):
         """
         runs the Elmer Solver
@@ -342,10 +412,8 @@ class FEM:
                     else:
                         f2.write(line)
 
-        #copy shared object file (.so) to elmerOutDir
-        src = self.elmerDir + self.elmerHEATlib
-        dst = self.elmerOutDir + self.elmerHEATlib
-        shutil.copyfile(src, dst)
+        #put the Elmer user library (.so) the SIF calls into elmerOutDir
+        self.prepareHEATlib()
 
         if self.numberpartitions is not None and self.numberpartitions > 0:
             # Second -metis arg (3) is required for reliable partitioning on large tet meshes

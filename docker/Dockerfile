@@ -242,6 +242,16 @@ RUN export PIP_BREAK_SYSTEM_PACKAGES=1 && \
 RUN python3 -c "import six,os,shutil,importlib.util as u; d=u.find_spec('PyFoam').submodule_search_locations[0]; shutil.copy(six.__file__, os.path.join(d,'ThirdParty','six.py'))" && \
     python3 -c "import PyFoam.ThirdParty.six.moves"
 
+# HEAT's Elmer user library (nodal heat flux reader and ReX), compiled against the Elmer
+# installed above.  A compiled Elmer library only works with the Elmer build it was compiled
+# for (the PPA build changes between image builds), so HEAT uses this one by default
+# (elmerClass.prepareHEATlib) rather than a .so shipped with a case.
+ENV HEAT_ELMER_LIB=/opt/heat/elmer/HEATLibrary.so
+RUN mkdir -p /opt/heat/elmer && cd /opt/heat/elmer && \
+    cp /root/source/HEAT/source/elmer/HFReaderModule.f90 /root/source/HEAT/source/elmer/ReXModule.f90 . && \
+    elmerf90 -o HEATLibrary.so HFReaderModule.f90 ReXModule.f90 && \
+    nm -D --defined-only HEATLibrary.so | grep -q heatfluxonnodes_
+
 
 #make build dirs
 RUN mkdir -p /root/builds/M3DC1 && \

@@ -10,7 +10,7 @@ on:
 
 # Single place to update when cutting a new release (image tag on Docker Hub)
 env:
-  HEAT_IMAGE_TAG: v4.3.5
+  HEAT_IMAGE_TAG: v4.3.6
 
 jobs:
   check-final-image:
@@ -42,8 +42,9 @@ jobs:
     # Pass launchHEAT.py args directly (same as runTerminalModeTest* scripts)
     - name: NSTX-U Optical HEAT Calculation
       run: docker run -v ${{ github.workspace }}:/root/source/HEAT plasmapotential/heat:${{ env.HEAT_IMAGE_TAG }} --m t --f /root/source/HEAT/tests/integrationTests/nstxuTestCase/batchFile_optical.dat
-    - name: NSTX-U Optical Elmer FEM HEAT Calculation
-      run: docker run -v ${{ github.workspace }}:/root/source/HEAT plasmapotential/heat:${{ env.HEAT_IMAGE_TAG }} --m t --f /root/source/HEAT/tests/integrationTests/nstxuTestCase/batchFile_optical_elmer.dat
+    # Runs batchFile_optical_elmer.dat in Docker and checks the Elmer peak temperatures.
+    - name: NSTX-U Optical Elmer FEM HEAT Calculation + temperature checks
+      run: python3 ${{ github.workspace }}/tests/integrationTests/verify_nstxu_elmer.py --workspace ${{ github.workspace }} --docker-image plasmapotential/heat:${{ env.HEAT_IMAGE_TAG }}
     # Runs batchFile_rad.dat in Docker and asserts stdout metrics (see nstxu_hf_rad_goldens.json).
     - name: NSTX-U Photon Radiation HEAT + hfRad golden checks
       run: python3 ${{ github.workspace }}/tests/integrationTests/verify_nstxu_hf_rad_goldens.py --workspace ${{ github.workspace }} --docker-image plasmapotential/heat:${{ env.HEAT_IMAGE_TAG }}
