@@ -303,6 +303,9 @@ class MHD:
         self.timesteps = ts
         self.gFiles = []
         self.eqFiles = []
+        #equilParams objects built here from IMAS files, reused by makeEFITobjects
+        self.imasEPs = {}
+        jsonCache = {}
         for i,t in enumerate(ts):
             #if all the EQ are in a single file, account for it here (GUI mode)
             #otherwise, use the EQ assigned to each timestep (TUI mode)
@@ -322,9 +325,9 @@ class MHD:
             print("Equilibrium file for timestep "+str(t)+" in "+EQmode+" format")
             if EQmode != 'geqdsk':
                 #convert to GEQDSK (for MAFOT)
-                ep = EP.equilParams(oldeqfile, EQmode=EQmode, time=t, 
-                                    psiMult=self.psiMult, BtMult=self.BtMult, IpMult=self.IpMult)
+                ep = self.imasEquilParams(oldeqfile, EQmode, t, jsonCache)
                 self.writeGfile(newgfile, shot=self.shot, time=t, ep=ep)
+                self.imasEPs[i] = (t, EQmode, self.psiMult, self.BtMult, self.IpMult, ep)
             else:
                 #file is already in MAFOT compatible format
                 shutil.copyfile(oldeqfile, newgfile)
@@ -344,6 +347,30 @@ class MHD:
                     shutil.copyfile(oldeqfile, neweqfile)
         return
 
+
+    def imasEquilParams(self, eqfile, EQmode, t, jsonCache):
+        """
+        equilParams object of time t from an IMAS (netcdf or json) file.
+
+        A JSON file holds every time slice, so it is parsed once per file and
+        the parsed data is reused for the other timesteps (jsonCache, keyed by
+        path).  The result is the same as EP.equilParams(eqfile, ...).
+        """
+        if EQmode != 'json':
+            return EP.equilParams(eqfile, EQmode=EQmode, time=t,
+                                  psiMult=self.psiMult, BtMult=self.BtMult, IpMult=self.IpMult)
+        key = os.path.realpath(eqfile)
+        if key not in jsonCache:
+            jsonCache[key] = EP.IMAS_EQ.JSON_IMAS(eqfile)
+        parsed = jsonCache[key]
+        reader = EP.IMAS_EQ.JSON_IMAS
+        try:
+            EP.IMAS_EQ.JSON_IMAS = lambda filename: parsed
+            ep = EP.equilParams(eqfile, EQmode=EQmode, time=t,
+                                psiMult=self.psiMult, BtMult=self.BtMult, IpMult=self.IpMult)
+        finally:
+            EP.IMAS_EQ.JSON_IMAS = reader
+        return ep
 
     def make1EFITobject(self,shot,t,gfile=None):
         """
@@ -376,6 +403,11 @@ class MHD:
             timeDir = self.shotPath + self.tsFmt.format(t) +'/'
             #netcdf or json
             if self.EQmode != 'geqdsk':
+                #reuse the object getGEQDSK built from the same file and settings
+                prev = getattr(self, 'imasEPs', {}).get(idx)
+                if prev is not None and prev[:5] == (t, self.EQmode, self.psiMult, self.BtMult, self.IpMult):
+                    self.ep[idx] = prev[5]
+                    continue
                 if self.singleEQfile == None:
                     eqfile = self.eqFiles[idx]
                 else:
