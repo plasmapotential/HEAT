@@ -112,6 +112,7 @@ surrogateEngine, auto
 surrogateTstart, None
 surrogateTend, None
 surrogateHoldLast, False
+surrogateMaxSubstep, None
 #=============================================================
 #                3D Plasma Variables
 #=============================================================
