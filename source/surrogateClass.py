@@ -65,6 +65,10 @@ class ThermalSurrogate:
         :surrogateTend: end time [s]; default = last HEAT timestep.
         :surrogateHoldLast: if True, the last HEAT heat flux is held until surrogateTend,
           otherwise the flux is zero after the last HEAT timestep (Elmer behaviour).
+        :surrogateMaxSubstep: largest GPU substep [s], passed to run_tile as max_substep.
+          Default None leaves the HEATthermal default (10 ms substeps); a value >= surrogateDt
+          gives GPU steps of exactly surrogateDt, as Elmer takes.  Needs a HEATthermal
+          that accepts max_substep.
         """
         self.allowed_vars = [
                              'surrogatePath',
@@ -74,6 +78,7 @@ class ThermalSurrogate:
                              'surrogateTstart',
                              'surrogateTend',
                              'surrogateHoldLast',
+                             'surrogateMaxSubstep',
                              ]
         return
 
@@ -83,12 +88,13 @@ class ThermalSurrogate:
         """
         defaults = dict(surrogatePath=None, surrogateDt=0.01,
                         surrogateT0=293.15, surrogateEngine='auto', surrogateTstart=None,
-                        surrogateTend=None, surrogateHoldLast=False)
+                        surrogateTend=None, surrogateHoldLast=False, surrogateMaxSubstep=None)
         for var, val in defaults.items():
             cur = getattr(self, var, None)
             if cur is None or (isinstance(cur, str) and cur.strip().lower() in ('none', '')):
                 setattr(self, var, val)
-        for var in ['surrogateDt', 'surrogateT0', 'surrogateTstart', 'surrogateTend']:
+        for var in ['surrogateDt', 'surrogateT0', 'surrogateTstart', 'surrogateTend',
+                    'surrogateMaxSubstep']:
             v = getattr(self, var)
             if v is not None:
                 setattr(self, var, tools.makeFloat(v))
@@ -232,6 +238,10 @@ class ThermalSurrogate:
 
             out = outRoot + PFC.name.replace('.', '_') + '/'
             os.makedirs(out, exist_ok=True)
+            #max_substep only when set, so older HEATthermal versions keep working
+            extra = {}
+            if self.surrogateMaxSubstep is not None:
+                extra['max_substep'] = self.surrogateMaxSubstep
             res = ts_engine.run_tile(elmerDir + params['meshFile'], elmerDir + params['SIF'],
                                      hfTimes, xyz, np.asarray(Q),
                                      self.surrogateDt, tStart, tEnd, self.surrogateT0,
@@ -239,7 +249,8 @@ class ThermalSurrogate:
                                      engine=self.surrogateEngine,
                                      return_times=list(hfTimes) + [tFinal],
                                      cache_dir=out + 'mesh',
-                                     history_file=out + 'T_history.h5')
+                                     history_file=out + 'T_history.h5',
+                                     **extra)
             msg = ('thermalSurrogate: %s engine, %d nodes, %d steps of %.4g s (t=%.4g..%.4g)'
                    % (res.engine, len(res.nodes_xyz), res.timings['n_steps'], self.surrogateDt,
                       res.step_times[0], res.step_times[-1]))

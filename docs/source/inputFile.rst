@@ -36,6 +36,7 @@ where X is the machine name.
 .. autofunction:: plasma3DClass.heatflux3D.allowed_class_vars
 .. autofunction:: openFOAMclass.OpenFOAM.allowed_class_vars  
 .. autofunction:: elmerClass.FEM.allowed_class_vars
+.. autofunction:: surrogateClass.ThermalSurrogate.allowed_class_vars
 
 References:
 -----------

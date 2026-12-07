@@ -32,6 +32,8 @@ import stl
 
 
 import time
+import json
+import hashlib
 import numpy as np
 import pandas as pd
 
@@ -118,6 +120,13 @@ class CAD:
 
         #default is to assume we run PFCs one by one, not merged
         self.mergedPFCs = False
+
+        #mesh cache (opt-in, see allowed_class_vars).  CADloaded is False only
+        #while the cache provides everything and the CAD file has not been opened
+        self.meshCache = None
+        self.meshCacheDir = None
+        self.cachedPartLabels = None
+        self.CADloaded = True
         return
 
     def setupNumberFormats(self, tsSigFigs=6, shotSigFigs=6):
@@ -158,6 +167,13 @@ class CAD:
         :mergedPFCs: boolean.  if True, runs the intersection calculations for all PFCs at once 
           rather than running each PFC individually.  This is usually faster, but occasionally
           comes with a RAM limitation.
+        :meshCache: directory of meshes cached per CAD file, or None (default, no cache).
+          Meshes are kept as FreeCAD .bms files in a subdirectory named by the SHA-256 of
+          the CAD file, with the part labels of that file, so a CAD revision gets new meshes and the same
+          file is never meshed twice.  A mesh found there is loaded even if overWriteMask
+          is True, and the CAD file is only opened if a mesh is missing.  Missing meshes
+          are created with FreeCAD and added to the cache if the directory is writable,
+          so one run with a writable meshCache fills it for later (read-only) runs.
 
         """
 
@@ -168,7 +184,8 @@ class CAD:
                             'zT',
                             'gridRes',
                             'overWriteMask',
-                            'mergedPFCs'
+                            'mergedPFCs',
+                            'meshCache',
                             ]
         return
 
@@ -260,11 +277,11 @@ class CAD:
         includeTags = ['all','All',' all', ' All', 'ALL']
         if sum([x in includeTags for x in self.intersectList]) > 0:
             #initialize intersect variables for all parts in STP file
-            self.intersectParts = ['None' for i in range(len(self.CADparts))]
-            self.intersectMeshes = ['None' for i in range(len(self.CADparts))]
-            self.intersectCtrs = ['None' for i in range(len(self.CADparts))]
-            self.intersectNorms = ['None' for i in range(len(self.CADparts))]
-            self.intersectList = [obj.Label for obj in self.CADparts]
+            self.intersectList = self.partLabels()
+            self.intersectParts = ['None' for i in range(len(self.intersectList))]
+            self.intersectMeshes = ['None' for i in range(len(self.intersectList))]
+            self.intersectCtrs = ['None' for i in range(len(self.intersectList))]
+            self.intersectNorms = ['None' for i in range(len(self.intersectList))]
         else:
             #initialize intersect variables defined in file
             self.intersectParts = ['None' for i in range(len(self.intersectList))]
@@ -274,6 +291,119 @@ class CAD:
 
         return
 
+
+    def setupMeshCache(self, CADfile):
+        """
+        Points self.meshCacheDir at <meshCache>/<SHA-256 of CADfile, 16 hex>/.
+        If that directory lists the CAD part labels (parts.json), the CAD file is
+        not opened here; self.ensureCAD() opens it when a mesh is missing.
+        Returns True if the CAD file still has to be loaded now.
+        """
+        if self.meshCache is None:
+            return True
+        h = hashlib.sha256()
+        with open(CADfile, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        self.cadHash = h.hexdigest()
+        self.meshCacheDir = os.path.join(self.meshCache, self.cadHash[:16]) + '/'
+        print("Mesh cache: " + self.meshCacheDir)
+        log.info("Mesh cache: " + self.meshCacheDir)
+        manifest = self.meshCacheDir + 'parts.json'
+        if os.path.isfile(manifest):
+            with open(manifest) as f:
+                data = json.load(f)
+            if data.get('sha256') == self.cadHash:
+                self.cachedPartLabels = list(data['parts'])
+                self.CADloaded = False
+                self.CADobjs = []
+                self.CADparts = []
+                return False
+        return True
+
+    def writeMeshCacheManifest(self):
+        """
+        Writes parts.json (CAD file name, SHA-256, meshable part labels) into the
+        mesh cache directory, if it is writable.
+        """
+        if self.meshCacheDir is None or not self.CADloaded:
+            return
+        manifest = self.meshCacheDir + 'parts.json'
+        if os.path.isfile(manifest):
+            return
+        try:
+            os.makedirs(self.meshCacheDir, exist_ok=True)
+            data = {'cadFile': os.path.basename(self.STPfile),
+                    'sha256': self.cadHash,
+                    'parts': [obj.Label for obj in self.CADparts]}
+            tmp = manifest + '.tmp{:d}'.format(os.getpid())
+            with open(tmp, 'w') as f:
+                json.dump(data, f, indent=1)
+            os.replace(tmp, manifest)
+        except OSError as e:
+            print("Mesh cache not writable, not adding part list: {}".format(e))
+            log.info("Mesh cache not writable, not adding part list: {}".format(e))
+        return
+
+    def ensureCAD(self):
+        """
+        Opens the CAD file if the mesh cache deferred it
+        """
+        if not self.CADloaded:
+            print("Mesh missing from the mesh cache, opening the CAD file")
+            log.info("Mesh missing from the mesh cache, opening the CAD file")
+            self.loadSTEP()
+            self.CADloaded = True
+        return
+
+    def partLabels(self):
+        """
+        labels of the meshable CAD parts, from the CAD file or the mesh cache
+        """
+        if self.CADloaded:
+            return [obj.Label for obj in self.CADparts]
+        return list(self.cachedPartLabels)
+
+    def getROIpart(self, idx):
+        """
+        CAD object of ROI part idx, opening the CAD file if the mesh cache deferred it
+        """
+        if self.meshCacheDir is not None and isinstance(self.ROIparts[idx], str):
+            self.ensureCAD()
+            for obj in self.CADparts:
+                if obj.Label == self.ROI[idx]:
+                    self.ROIparts[idx] = obj
+        return self.ROIparts[idx]
+
+    def cachedMeshName(self, name):
+        """
+        path of mesh file name in the mesh cache, or None without a mesh cache.
+        The cache holds FreeCAD binary meshes (.bms), which keep the facet vertex
+        order and neighbours of the mesh FreeCAD created (an STL round trip does not),
+        so a cached mesh gives the same results as a new one.
+        """
+        if self.meshCacheDir is None:
+            return None
+        return self.meshCacheDir + os.path.splitext(os.path.basename(name))[0] + '.bms'
+
+    def writeCachedMesh(self, mesh, name):
+        """
+        adds a newly created (untranslated) mesh to the mesh cache, if it is writable
+        """
+        cname = self.cachedMeshName(name)
+        if cname is None or os.path.isfile(cname):
+            return
+        try:
+            os.makedirs(self.meshCacheDir, exist_ok=True)
+            tmp = cname + '.tmp{:d}.bms'.format(os.getpid())
+            mesh.write(tmp)
+            os.replace(tmp, cname)
+            print("Added mesh to mesh cache: " + cname)
+            log.info("Added mesh to mesh cache: " + cname)
+        except OSError as e:
+            print("Mesh cache not writable, not adding mesh: {}".format(e))
+            log.info("Mesh cache not writable, not adding mesh: {}".format(e))
+        return
 
     def readMesh(self, file):
         """
@@ -336,12 +466,18 @@ class CAD:
                 else:
                     name = self.STLpath + partnum + "___{:.6f}mm.stl".format(resolution)
 
-                if os.path.exists(name) and self.overWriteMask == False:
+                cname = self.cachedMeshName(name)
+                if cname is not None and os.path.isfile(cname):
+                    print("Mesh in mesh cache, loading...")
+                    log.info("Mesh in mesh cache, loading " + cname)
+                    self.loadROIMesh(cname,idx)
+                elif os.path.exists(name) and self.overWriteMask == False:
                     print("Mesh exists, loading...")
                     self.loadROIMesh(name,idx)
                 else:
                     print("New mesh.  Creating...")
                     self.ROIobjFromPartnum(partnum,idx)
+                    self.writeCachedMesh(self.ROImeshes[idx], name)
 
 
         #global mesh translations if requested
@@ -394,7 +530,12 @@ class CAD:
                 else:
                     name = self.STLpath + partnum + "___{:.6f}mm.stl".format(resolution)
 
-                if os.path.exists(name) and self.overWriteMask == False:
+                cname = self.cachedMeshName(name)
+                if cname is not None and os.path.isfile(cname):
+                    print("Intersect mesh in mesh cache, loading...")
+                    log.info("Intersect mesh in mesh cache, loading " + cname)
+                    self.loadIntersectMesh(cname)
+                elif os.path.exists(name) and self.overWriteMask == False:
                     print("Intersect mesh exists, loading...")
                     log.info("Intersect mesh exists, loading...")
                     self.loadIntersectMesh(name)
@@ -402,6 +543,8 @@ class CAD:
                     print("New intersect mesh.  Creating "+partnum)
                     log.info("New intersect mesh.  Creating "+partnum)
                     self.intersectObjFromPartnum(partnum, resolution)
+                    idx = self.intersectList.index(partnum)
+                    self.writeCachedMesh(self.intersectMeshes[idx], name)
 
         #global mesh translations if requested
         for i,mesh in enumerate(self.intersectMeshes):
@@ -434,6 +577,7 @@ class CAD:
         """
         Generates ROI objects from list of part numbers.
         """
+        self.ensureCAD()
         #Check if this is a single file or list and make it a list
         if type(partslist) == str:
             partslist = [partslist]
@@ -463,6 +607,7 @@ class CAD:
         if resolution is 'standard' then generates mesh using FreeCAD
         Standard algorithm
         """
+        self.ensureCAD()
         #Check if this is a single file or list and make it a list
         if type(partslist) == str:
             partslist = [partslist]
@@ -490,6 +635,7 @@ class CAD:
         """
         Generates objects from list of part names.
         """
+        self.ensureCAD()
         #Check if this is a single file or list and make it a list
         if type(partslist) == str:
             partslist = [partslist]
